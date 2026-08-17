@@ -1,0 +1,1 @@
+folder w ktorym beda wykonywane testy jednostkowe chroniace przed błędami

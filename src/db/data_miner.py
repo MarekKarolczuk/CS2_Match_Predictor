@@ -1,0 +1,1 @@
+# skrypt słuzacy do pobierania danych z API FACEIT i zapisywania ich w bazie danych

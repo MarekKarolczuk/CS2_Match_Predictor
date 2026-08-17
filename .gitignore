@@ -1,0 +1,17 @@
+# --- Plik konfiguracyjny. z kluczami api ---
+.env 
+
+# --- Folder z lokaną bazą danych ---
+data/
+
+# --- Środowisko wirtualne pythona ---
+venv/
+.venv/
+env/ 
+
+# --- Pliki tymczasowe i cache ---
+__pycache__/
+*.pyc
+
+# --- Pliki środowiskowe ---
+.vscode/

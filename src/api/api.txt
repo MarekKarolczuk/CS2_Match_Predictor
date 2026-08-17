@@ -1,0 +1,1 @@
+w tym folderze będzie obsługa i skrypty wysłająca zapytania do faceit API

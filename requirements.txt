@@ -1,0 +1,19 @@
+# --- Obsła zmiennych środowiskowych i API ---
+python-dotenv==1.0.0
+requests==2.31.0
+
+# --- Przetwarzanie danych i uczenie maszynowe ---
+pandas==2.0.3
+numpy==1.27.5
+
+# --- Uczenie maszynowe i modele ---
+scikit-learn==1.3.2
+xgboost==2.0.3
+shap==0.45.0
+joblib==1.3.2
+
+
+# --- Wizualizacja danych ---
+matplotlib==3.8.2
+seaborn==0.12.2
+plotly==5.15.0
