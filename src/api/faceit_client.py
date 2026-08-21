@@ -1,3 +1,4 @@
+# skrypty wysłające zapytania do faceit API
 # https://docs.faceit.com/docs/data-api/data/
 
 import os
@@ -55,10 +56,9 @@ def _make_request(url: str, params: dict = None, max_retries: int = 3)-> dict | 
     print("Błąd krytyczny: Zbyt wiele prób (429). Przerywam odpytywanie API.")
     return None
 
+
         
-# ==========================================
-# Pobieranie danych z endpointów (Player)
-# ==========================================
+# Pobieranie danych z endpointów 
 
 def get_player_by_nickname(nickname: str) -> dict | None:
     """
@@ -84,8 +84,6 @@ def get_player_by_player_id(player_id: str) -> dict | None:
     """
     url = f"{BASE_URL}/players/{player_id}"
     
-    # Brak params, ponieważ player_id jest w adresie URL, 
-    # a ten endpoint nie obsługuje filtrów typu 'game'.
     return _make_request(url)
 
 
@@ -157,6 +155,24 @@ def get_player_lifetime_stats(player_id: str) -> dict | None:
     return _make_request(url)
 
 
+def get_match_details(match_id: str) -> dict | None:
+    """
+    [Retrieve match details]
+    
+    Pobiera szczegółowe informacje o meczu po jego unikalnym match ID.
+    """
+    url = f"{BASE_URL}/matches/{match_id}"
+    
+    return _make_request(url)
 
 
+def get_match_stats(match_id: str) -> dict | None:
+    """
+    [Retrieve statistics of a match]
+    
+    Pobiera szczegółowe statystyki graczy i rund dla konkretnego meczu (match_id).
+    """
+    url = f"{BASE_URL}/matches/{match_id}/stats"
+    
+    return _make_request(url)
 
