@@ -9,59 +9,6 @@
             "max_players": 10,
             "teams_size": 5,
             "teams": {
-                "faction1": {
-                    "team_id": "5ec92bc0-6580-4d64-9a73-6eb12a7260cf",
-                    "nickname": "team_stav0s",
-                    "avatar": "https://distribution.faceit-cdn.net/images/418de3b4-b03f-470c-8594-8c5a8f26d36c.jpg",
-                    "type": "",
-                    "players": [
-                        {
-                            "player_id": "5ec92bc0-6580-4d64-9a73-6eb12a7260cf",
-                            "nickname": "stav0s",
-                            "avatar": "https://distribution.faceit-cdn.net/images/418de3b4-b03f-470c-8594-8c5a8f26d36c.jpg",
-                            "skill_level": 8,
-                            "game_player_id": "76561198442876410",
-                            "game_player_name": "isr.stav",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/stav0s"
-                        },
-                        {
-                            "player_id": "94c7b520-eccf-4671-9d81-c8c5c13ccde1",
-                            "nickname": "JuljeT",
-                            "avatar": "",
-                            "skill_level": 7,
-                            "game_player_id": "76561198337649627",
-                            "game_player_name": "zangetsu",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/JuljeT"
-                        },
-                        {
-                            "player_id": "8476cbb5-0b24-4380-9633-879940e128cb",
-                            "nickname": "EzLoSe1",
-                            "avatar": "",
-                            "skill_level": 10,
-                            "game_player_id": "76561199229493925",
-                            "game_player_name": "Ez LoSe123",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/EzLoSe1"
-                        },
-                        {
-                            "player_id": "0de2385f-3bde-448d-bc5a-4edea2467749",
-                            "nickname": "Rocceroo",
-                            "avatar": "https://distribution.faceit-cdn.net/images/dd92b435-6224-4ab5-b4a1-3cb2a7459885.jpeg",
-                            "skill_level": 10,
-                            "game_player_id": "76561198353739968",
-                            "game_player_name": "better player",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/Rocceroo"
-                        },
-                        {
-                            "player_id": "289ed495-bab4-48c3-a152-ac0d9ed9b16f",
-                            "nickname": "Marazo",
-                            "avatar": "https://distribution.faceit-cdn.net/images/5881045f-c248-4f52-8d81-f8eb8e0a2214.jpeg",
-                            "skill_level": 0,
-                            "game_player_id": "76561198864232528",
-                            "game_player_name": "Marazo",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/Marazo"
-                        }
-                    ]
-                },
                 "faction2": {
                     "team_id": "1db95bb6-dd89-4c66-b9a2-c04bb01f2ff7",
                     "nickname": "team_Torrentinho",
@@ -112,6 +59,59 @@
                             "game_player_id": "76561198169827650",
                             "game_player_name": "jrz",
                             "faceit_url": "https://www.faceit.com/{lang}/players/Jerzyk"
+                        }
+                    ]
+                },
+                "faction1": {
+                    "team_id": "5ec92bc0-6580-4d64-9a73-6eb12a7260cf",
+                    "nickname": "team_stav0s",
+                    "avatar": "https://distribution.faceit-cdn.net/images/418de3b4-b03f-470c-8594-8c5a8f26d36c.jpg",
+                    "type": "",
+                    "players": [
+                        {
+                            "player_id": "5ec92bc0-6580-4d64-9a73-6eb12a7260cf",
+                            "nickname": "stav0s",
+                            "avatar": "https://distribution.faceit-cdn.net/images/418de3b4-b03f-470c-8594-8c5a8f26d36c.jpg",
+                            "skill_level": 8,
+                            "game_player_id": "76561198442876410",
+                            "game_player_name": "isr.stav",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/stav0s"
+                        },
+                        {
+                            "player_id": "94c7b520-eccf-4671-9d81-c8c5c13ccde1",
+                            "nickname": "JuljeT",
+                            "avatar": "",
+                            "skill_level": 7,
+                            "game_player_id": "76561198337649627",
+                            "game_player_name": "zangetsu",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/JuljeT"
+                        },
+                        {
+                            "player_id": "8476cbb5-0b24-4380-9633-879940e128cb",
+                            "nickname": "EzLoSe1",
+                            "avatar": "",
+                            "skill_level": 10,
+                            "game_player_id": "76561199229493925",
+                            "game_player_name": "Ez LoSe123",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/EzLoSe1"
+                        },
+                        {
+                            "player_id": "0de2385f-3bde-448d-bc5a-4edea2467749",
+                            "nickname": "Rocceroo",
+                            "avatar": "https://distribution.faceit-cdn.net/images/dd92b435-6224-4ab5-b4a1-3cb2a7459885.jpeg",
+                            "skill_level": 10,
+                            "game_player_id": "76561198353739968",
+                            "game_player_name": "better player",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/Rocceroo"
+                        },
+                        {
+                            "player_id": "289ed495-bab4-48c3-a152-ac0d9ed9b16f",
+                            "nickname": "Marazo",
+                            "avatar": "https://distribution.faceit-cdn.net/images/5881045f-c248-4f52-8d81-f8eb8e0a2214.jpeg",
+                            "skill_level": 0,
+                            "game_player_id": "76561198864232528",
+                            "game_player_name": "Marazo",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/Marazo"
                         }
                     ]
                 }
@@ -297,59 +297,6 @@
             "max_players": 10,
             "teams_size": 5,
             "teams": {
-                "faction2": {
-                    "team_id": "3befe56b-b016-4fd0-b1f2-98478db27e26",
-                    "nickname": "team_veli2010",
-                    "avatar": "https://distribution.faceit-cdn.net/images/7d8712ea-9983-4814-8910-3be1554f9232.jpeg",
-                    "type": "",
-                    "players": [
-                        {
-                            "player_id": "3befe56b-b016-4fd0-b1f2-98478db27e26",
-                            "nickname": "veli2010",
-                            "avatar": "https://distribution.faceit-cdn.net/images/7d8712ea-9983-4814-8910-3be1554f9232.jpeg",
-                            "skill_level": 7,
-                            "game_player_id": "76561199478563808",
-                            "game_player_name": "VELI",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/veli2010"
-                        },
-                        {
-                            "player_id": "b2979163-3efa-48c7-8c4f-9bf00da1de46",
-                            "nickname": "NEO667",
-                            "avatar": "",
-                            "skill_level": 6,
-                            "game_player_id": "76561199819611604",
-                            "game_player_name": "NEO(T)",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/NEO667"
-                        },
-                        {
-                            "player_id": "502a2b57-f536-4519-bb0d-2c8dc23a924e",
-                            "nickname": "zikeyyy",
-                            "avatar": "https://distribution.faceit-cdn.net/images/731bc78c-28af-4541-953a-c1bd696e905a.jpeg",
-                            "skill_level": 10,
-                            "game_player_id": "76561198874792801",
-                            "game_player_name": "zikeyy.",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/zikeyyy"
-                        },
-                        {
-                            "player_id": "0de2385f-3bde-448d-bc5a-4edea2467749",
-                            "nickname": "Rocceroo",
-                            "avatar": "https://distribution.faceit-cdn.net/images/dd92b435-6224-4ab5-b4a1-3cb2a7459885.jpeg",
-                            "skill_level": 10,
-                            "game_player_id": "76561198353739968",
-                            "game_player_name": "better player",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/Rocceroo"
-                        },
-                        {
-                            "player_id": "289ed495-bab4-48c3-a152-ac0d9ed9b16f",
-                            "nickname": "Marazo",
-                            "avatar": "https://distribution.faceit-cdn.net/images/5881045f-c248-4f52-8d81-f8eb8e0a2214.jpeg",
-                            "skill_level": 0,
-                            "game_player_id": "76561198864232528",
-                            "game_player_name": "Marazo",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/Marazo"
-                        }
-                    ]
-                },
                 "faction1": {
                     "team_id": "a36e5ab6-99ba-4de8-b939-5b9dded2ff60",
                     "nickname": "team_Ooni",
@@ -400,6 +347,59 @@
                             "game_player_id": "76561198864533863",
                             "game_player_name": "GodFoski",
                             "faceit_url": "https://www.faceit.com/{lang}/players/--GodFoski"
+                        }
+                    ]
+                },
+                "faction2": {
+                    "team_id": "3befe56b-b016-4fd0-b1f2-98478db27e26",
+                    "nickname": "team_veli2010",
+                    "avatar": "https://distribution.faceit-cdn.net/images/7d8712ea-9983-4814-8910-3be1554f9232.jpeg",
+                    "type": "",
+                    "players": [
+                        {
+                            "player_id": "3befe56b-b016-4fd0-b1f2-98478db27e26",
+                            "nickname": "veli2010",
+                            "avatar": "https://distribution.faceit-cdn.net/images/7d8712ea-9983-4814-8910-3be1554f9232.jpeg",
+                            "skill_level": 7,
+                            "game_player_id": "76561199478563808",
+                            "game_player_name": "VELI",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/veli2010"
+                        },
+                        {
+                            "player_id": "b2979163-3efa-48c7-8c4f-9bf00da1de46",
+                            "nickname": "NEO667",
+                            "avatar": "",
+                            "skill_level": 6,
+                            "game_player_id": "76561199819611604",
+                            "game_player_name": "NEO(T)",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/NEO667"
+                        },
+                        {
+                            "player_id": "502a2b57-f536-4519-bb0d-2c8dc23a924e",
+                            "nickname": "zikeyyy",
+                            "avatar": "https://distribution.faceit-cdn.net/images/731bc78c-28af-4541-953a-c1bd696e905a.jpeg",
+                            "skill_level": 10,
+                            "game_player_id": "76561198874792801",
+                            "game_player_name": "zikeyy.",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/zikeyyy"
+                        },
+                        {
+                            "player_id": "0de2385f-3bde-448d-bc5a-4edea2467749",
+                            "nickname": "Rocceroo",
+                            "avatar": "https://distribution.faceit-cdn.net/images/dd92b435-6224-4ab5-b4a1-3cb2a7459885.jpeg",
+                            "skill_level": 10,
+                            "game_player_id": "76561198353739968",
+                            "game_player_name": "better player",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/Rocceroo"
+                        },
+                        {
+                            "player_id": "289ed495-bab4-48c3-a152-ac0d9ed9b16f",
+                            "nickname": "Marazo",
+                            "avatar": "https://distribution.faceit-cdn.net/images/5881045f-c248-4f52-8d81-f8eb8e0a2214.jpeg",
+                            "skill_level": 0,
+                            "game_player_id": "76561198864232528",
+                            "game_player_name": "Marazo",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/Marazo"
                         }
                     ]
                 }
@@ -585,59 +585,6 @@
             "max_players": 10,
             "teams_size": 5,
             "teams": {
-                "faction2": {
-                    "team_id": "7d5d554c-0bae-4f41-8277-bbe285043c03",
-                    "nickname": "team_Sycior",
-                    "avatar": "https://distribution.faceit-cdn.net/images/5694fd5b-135e-4037-8a44-b4c2c76dfe56.jpg",
-                    "type": "",
-                    "players": [
-                        {
-                            "player_id": "40fd4c97-c0c0-4a87-848f-55209456de36",
-                            "nickname": "H00JA",
-                            "avatar": "https://distribution.faceit-cdn.net/images/a3334a7d-0f20-438d-941a-19d20ab7cd90.jpg",
-                            "skill_level": 7,
-                            "game_player_id": "76561197999057389",
-                            "game_player_name": "D1FFERENT",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/H00JA"
-                        },
-                        {
-                            "player_id": "7d5d554c-0bae-4f41-8277-bbe285043c03",
-                            "nickname": "Sycior",
-                            "avatar": "https://distribution.faceit-cdn.net/images/5694fd5b-135e-4037-8a44-b4c2c76dfe56.jpg",
-                            "skill_level": 7,
-                            "game_player_id": "76561198992902797",
-                            "game_player_name": "Robert Makłowicz",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/Sycior"
-                        },
-                        {
-                            "player_id": "680c2d63-bdeb-4ed6-9796-d66532668e2e",
-                            "nickname": "gabidziu",
-                            "avatar": "https://assets.faceit-cdn.net/avatars/680c2d63-bdeb-4ed6-9796-d66532668e2e_1550938017061.png",
-                            "skill_level": 6,
-                            "game_player_id": "76561198168722731",
-                            "game_player_name": "Gabidziu",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/gabidziu"
-                        },
-                        {
-                            "player_id": "aa096132-feb3-4b60-b019-0b57f5074b81",
-                            "nickname": "veex1337",
-                            "avatar": "https://distribution.faceit-cdn.net/images/3b27acef-5c9c-4b0e-b0e1-0efcd8601463.jpg",
-                            "skill_level": 6,
-                            "game_player_id": "76561199810180124",
-                            "game_player_name": "veex1337",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/veex1337"
-                        },
-                        {
-                            "player_id": "11659865-be4d-4321-9d6e-7be14e586b69",
-                            "nickname": "qwexo1337",
-                            "avatar": "https://distribution.faceit-cdn.net/images/498785c1-1633-42b6-a334-a51546df19cf.jpeg",
-                            "skill_level": 6,
-                            "game_player_id": "76561198087400325",
-                            "game_player_name": "szmiglotens67",
-                            "faceit_url": "https://www.faceit.com/{lang}/players/qwexo1337"
-                        }
-                    ]
-                },
                 "faction1": {
                     "team_id": "d60664fe-0bb8-4bed-afbc-1c823c4224c8",
                     "nickname": "team_apinscarry",
@@ -690,6 +637,59 @@
                             "faceit_url": "https://www.faceit.com/{lang}/players/ToxicMoxik"
                         }
                     ]
+                },
+                "faction2": {
+                    "team_id": "7d5d554c-0bae-4f41-8277-bbe285043c03",
+                    "nickname": "team_Sycior",
+                    "avatar": "https://distribution.faceit-cdn.net/images/5694fd5b-135e-4037-8a44-b4c2c76dfe56.jpg",
+                    "type": "",
+                    "players": [
+                        {
+                            "player_id": "40fd4c97-c0c0-4a87-848f-55209456de36",
+                            "nickname": "H00JA",
+                            "avatar": "https://distribution.faceit-cdn.net/images/a3334a7d-0f20-438d-941a-19d20ab7cd90.jpg",
+                            "skill_level": 7,
+                            "game_player_id": "76561197999057389",
+                            "game_player_name": "D1FFERENT",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/H00JA"
+                        },
+                        {
+                            "player_id": "7d5d554c-0bae-4f41-8277-bbe285043c03",
+                            "nickname": "Sycior",
+                            "avatar": "https://distribution.faceit-cdn.net/images/5694fd5b-135e-4037-8a44-b4c2c76dfe56.jpg",
+                            "skill_level": 7,
+                            "game_player_id": "76561198992902797",
+                            "game_player_name": "Robert Makłowicz",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/Sycior"
+                        },
+                        {
+                            "player_id": "680c2d63-bdeb-4ed6-9796-d66532668e2e",
+                            "nickname": "gabidziu",
+                            "avatar": "https://assets.faceit-cdn.net/avatars/680c2d63-bdeb-4ed6-9796-d66532668e2e_1550938017061.png",
+                            "skill_level": 6,
+                            "game_player_id": "76561198168722731",
+                            "game_player_name": "Gabidziu",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/gabidziu"
+                        },
+                        {
+                            "player_id": "aa096132-feb3-4b60-b019-0b57f5074b81",
+                            "nickname": "veex1337",
+                            "avatar": "https://distribution.faceit-cdn.net/images/3b27acef-5c9c-4b0e-b0e1-0efcd8601463.jpg",
+                            "skill_level": 6,
+                            "game_player_id": "76561199810180124",
+                            "game_player_name": "veex1337",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/veex1337"
+                        },
+                        {
+                            "player_id": "11659865-be4d-4321-9d6e-7be14e586b69",
+                            "nickname": "qwexo1337",
+                            "avatar": "https://distribution.faceit-cdn.net/images/498785c1-1633-42b6-a334-a51546df19cf.jpeg",
+                            "skill_level": 6,
+                            "game_player_id": "76561198087400325",
+                            "game_player_name": "szmiglotens67",
+                            "faceit_url": "https://www.faceit.com/{lang}/players/qwexo1337"
+                        }
+                    ]
                 }
             },
             "playing_players": [
@@ -724,5 +724,5 @@
     "start": 0,
     "end": 5,
     "from": 0,
-    "to": 1788257502
+    "to": 1788261958
 }

@@ -8,16 +8,6 @@
         "steam": "STEAM_0:0:451983400"
     },
     "games": {
-        "cs2": {
-            "region": "EU",
-            "game_player_id": "76561198864232528",
-            "skill_level": 6,
-            "faceit_elo": 1246,
-            "game_player_name": "Marazo",
-            "skill_level_label": "",
-            "regions": {},
-            "game_profile_id": ""
-        },
         "csdz": {
             "region": "EU",
             "game_player_id": "76561198864232528",
@@ -54,6 +44,16 @@
             "skill_level": 3,
             "faceit_elo": 1000,
             "game_player_name": "Marrazo",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        },
+        "cs2": {
+            "region": "EU",
+            "game_player_id": "76561198864232528",
+            "skill_level": 6,
+            "faceit_elo": 1246,
+            "game_player_name": "Marazo",
             "skill_level_label": "",
             "regions": {},
             "game_profile_id": ""
