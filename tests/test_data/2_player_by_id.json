@@ -1,0 +1,112 @@
+{
+    "player_id": "289ed495-bab4-48c3-a152-ac0d9ed9b16f",
+    "nickname": "Marazo",
+    "avatar": "https://distribution.faceit-cdn.net/images/5881045f-c248-4f52-8d81-f8eb8e0a2214.jpeg",
+    "country": "pl",
+    "cover_image": "https://distribution.faceit-cdn.net/images/4f4216b1-7115-4e18-a273-67681f3594d2.jpeg",
+    "platforms": {
+        "steam": "STEAM_0:0:451983400"
+    },
+    "games": {
+        "cs2": {
+            "region": "EU",
+            "game_player_id": "76561198864232528",
+            "skill_level": 6,
+            "faceit_elo": 1246,
+            "game_player_name": "Marazo",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        },
+        "csdz": {
+            "region": "EU",
+            "game_player_id": "76561198864232528",
+            "skill_level": 3,
+            "faceit_elo": 1000,
+            "game_player_name": "Marazo",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        },
+        "csgo": {
+            "region": "EU",
+            "game_player_id": "76561198864232528",
+            "skill_level": 3,
+            "faceit_elo": 1005,
+            "game_player_name": "rekin",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        },
+        "krunker": {
+            "region": "EU",
+            "game_player_id": "rekin704",
+            "skill_level": 5,
+            "faceit_elo": 1001,
+            "game_player_name": "rekin704",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        },
+        "pubg": {
+            "region": "EU",
+            "game_player_id": "account.7079850a3ade47ebb7dad6f3ce251332",
+            "skill_level": 3,
+            "faceit_elo": 1000,
+            "game_player_name": "Marrazo",
+            "skill_level_label": "",
+            "regions": {},
+            "game_profile_id": ""
+        }
+    },
+    "settings": {
+        "language": "pl"
+    },
+    "friends_ids": [
+        "19c48515-dbc7-49d8-907c-64d2eca552b6",
+        "68b4e5cd-cee0-4951-aa5b-eeaac51d672d",
+        "3c5d6661-a64b-4a53-b924-c519cf9889b9",
+        "f3f1f2e5-0240-4e2e-9800-fed819d15130",
+        "bd28899b-8645-4546-8623-8aa87a0403c5",
+        "0de2385f-3bde-448d-bc5a-4edea2467749",
+        "f23c3137-ba64-450d-bc9c-f8d804c4cc5d",
+        "c2c1655c-24cc-48a3-84e5-3f31e8d3fa51",
+        "1a9d072d-dba9-4b8c-b9c3-1526bdcd9123",
+        "e404921a-98b2-43ed-aaee-b0ccf0b3717f",
+        "7c365551-5479-4ee5-919e-8f8ca652b91c",
+        "78d3c616-7c5f-45dc-819e-f3b9edea17a3",
+        "9ee6c209-86c0-457d-b6fd-f2b31d80bfa7",
+        "72640421-a074-4658-86f9-3430906f95fb",
+        "b2986387-ad08-4783-9711-410458abf069",
+        "89cd4c72-39a4-47a0-ae81-ee5ee56c210a",
+        "1a45de49-c823-47b0-be44-f116034c4af1",
+        "595f5746-f492-486d-96ab-c45cf8410a61",
+        "c72b98b7-2f1a-4427-a868-646ab5d0eede",
+        "66fbdd3d-7fce-4246-bfc7-4282335ab196",
+        "33d9c32b-92ba-44d3-8dfd-40ad08caae34",
+        "eec88290-9fbe-4cd2-aac4-481eb270563c",
+        "784a6264-74c2-4e9d-9568-cea41de22861",
+        "a27cdf4b-7770-474c-919f-cb427360737f",
+        "2874496e-38e9-4982-91bf-225f4e143543",
+        "2aa96f0d-935a-41c2-ae73-32b11131bfe0",
+        "91050bd6-4a8b-4862-9839-f224ef18a3ec",
+        "d60664fe-0bb8-4bed-afbc-1c823c4224c8",
+        "b78f69ab-bdab-4521-9e81-03e6e36ec609",
+        "620b8610-5f44-433c-88f0-7aadccd0c9db",
+        "1424bbf4-7cfe-447f-a51e-a93ff30560cf",
+        "e9f89871-6be4-4f53-a6a3-6c427bf629e9",
+        "0281379b-772b-4eab-b742-4a3c82c3a66d"
+    ],
+    "new_steam_id": "[U:1:903966800]",
+    "steam_id_64": "76561198864232528",
+    "steam_nickname": "Marazo",
+    "memberships": [
+        "free"
+    ],
+    "faceit_url": "https://www.faceit.com/{lang}/players/Marazo",
+    "membership_type": "",
+    "cover_featured_image": "",
+    "infractions": {},
+    "verified": false,
+    "activated_at": "2020-03-31T17:45:26.664Z"
+}

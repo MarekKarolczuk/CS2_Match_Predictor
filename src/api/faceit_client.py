@@ -56,8 +56,7 @@ def _make_request(url: str, params: dict = None, max_retries: int = 3)-> dict | 
     print("Błąd krytyczny: Zbyt wiele prób (429). Przerywam odpytywanie API.")
     return None
 
-
-        
+     
 # Pobieranie danych z endpointów 
 
 def get_player_by_nickname(nickname: str) -> dict | None:
