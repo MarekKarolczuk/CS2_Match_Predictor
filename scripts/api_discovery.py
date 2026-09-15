@@ -1,3 +1,4 @@
+# skrypt do testowania funkcji z faceit_client.py i zapisywania wyników w plikach JSON w folderze tests/test_data
 # python -m scripts.api_discovery
 import os
 import json
