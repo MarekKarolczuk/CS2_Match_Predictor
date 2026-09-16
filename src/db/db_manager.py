@@ -52,3 +52,39 @@ class DBManager:
 
 
 
+    def execute_write(self, query: str, params: tuple = ()) -> None:
+        """
+        Służy do wykonywania zapytań za pomocą metedy trasaction
+        np. "INSERT INTO players (player_id, nickname) VALUES (?, ?)"
+        gdzie query to zapytanie a Values to params
+        """
+
+        with self.transaction() as cursor:
+            cursor.execute(query, params)
+
+
+    def execute_write_many(self, query: str, params_list: list) -> None:
+        """
+        Służy do masowego wykonywania zapytań modyfikujących (np. wstawienie 10 graczy naraz).
+        Szybsze niż wielokrotne użycie execute_write.
+        """
+        with self.transaction() as cursor:
+            cursor.executemany(query, params_list)
+
+    def fetch_one(self, query: str, params: tuple = ()) -> tuple | None:
+        """
+        Pobiera pojedynczy rekord z bazy danych (np. profil jednego gracza).
+        Zwraca krotkę z danymi lub None, jeśli zapytanie nie zwróciło wyników.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(query, params)
+            return cursor.fetchone()
+
+    def fetch_all(self, query: str, params: tuple = ()) -> list:
+        """
+        Pobiera wszystkie pasujące rekordy z bazy danych (np. listę wszystkich meczów).
+        Zwraca listę krotek. Jeśli nic nie znajdzie, zwraca pustą listę [].
+        """
+        with self.transaction() as cursor:
+            cursor.execute(query, params)
+            return cursor.fetchall()           
