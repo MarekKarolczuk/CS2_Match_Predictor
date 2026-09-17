@@ -12,14 +12,14 @@ def test_make_request_success(mock_get):
     # ARRANGE: Tworzy sztuczną odpowiedź HTTP z kodem 200 i przykładowym słownikiem JSON
     mock_response = MagicMock()
     mock_response.status_code = 200
-    mock_response.json.return_value = {"player_id": "123", "nickname": "TestPlayer"}
+    mock_response.json.return_value = {"player_id": "07", "nickname": "james_bond"}
     mock_get.return_value = mock_response
 
     # Act
     result = _make_request("https://open.faceit.com/data/v4/test")
 
     # Assert
-    assert result == {"player_id": "123", "nickname": "TestPlayer"}
+    assert result == {"player_id": "07", "nickname": "james_bond"}
     mock_get.assert_called_once()
 
 

@@ -15,3 +15,6 @@ __pycache__/
 
 # --- Pliki środowiskowe ---
 .vscode/
+
+# --- Pliki testowe ---
+tests/test_database.sqlite
