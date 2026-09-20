@@ -26,8 +26,8 @@ CREATE TABLE IF NOT EXISTS matches_cache (
     status        TEXT NOT NULL CHECK(status IN ('ONGOING', 'READY', 'FINISHED', 'ABORTED', 'CANCELLED')),            -- ONGOING / READY / FINISHED /...
     team_a_json   TEXT CHECK(team_a_json IS NULL OR json_valid(team_a_json)),            -- skład A z walidacją JSON
     team_b_json   TEXT CHECK(team_b_json IS NULL OR json_valid(team_b_json)),            -- skład B z walidacją JSON
-    winner        TEXT CHECK(winner IN ('A', 'B', NULL)),            -- 'A' / 'B' / NULL
-    finished_at   INTEGER,         -- (NULL gdy trwa)
+    winner        TEXT CHECK(winner IN ('faction1','faction2',NULL)),                    -- 'faction1','faction2',NULL
+    finished_at   INTEGER,                                                                -- (NULL gdy trwa)
     cached_at     INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
 );
 
@@ -81,30 +81,36 @@ CREATE INDEX IF NOT EXISTS idx_friend ON player_friends(friend_id);
 -- Kręgosłup: lista zebranych, ZAKOŃCZONYCH meczów.
 CREATE TABLE IF NOT EXISTS collected_matches (
     match_id              TEXT PRIMARY KEY NOT NULL,
+    game_mode             TEXT NOT NULL,       -- np. "5v5", "1v1", "2v2"
+    competition_type      TEXT,               -- np. "matchmaking", "hub", "championship"
+    region                TEXT,               -- np. "EU", "NA"
     map                   TEXT NOT NULL,
     started_at            INTEGER NOT NULL,   -- Czas rozpoczęcia (ważny do time-split)
     finished_at           INTEGER NOT NULL,   -- Czas zakończenia (klucz do anty-leakage)
     winner_team           TEXT NOT NULL CHECK(winner_team IN ('faction1', 'faction2')),      -- 'faction1' lub 'faction2'
-    
+    calculate_elo         INTEGER CHECK(calculate_elo IN (0, 1)),   -- czy mecz liczy się do ELO
+
     -- Wyniki końcowe
     f1_score              INTEGER NOT NULL,            -- Ilość wygranych rund Frakcji 1 (np. 13)
     f2_score              INTEGER NOT NULL,            -- Ilość wygranych rund Frakcji 2 (np. 10)
     map_pick_team         TEXT,               -- Która drużyna wybrała mapę w Veto (może być NULL)
-    
+
     -- Statystyki przedmeczowe (Frakcja 1)
     f1_win_probability    REAL,               -- np. 0.52
     f1_rating             INTEGER,            -- Średnie ELO drużyny (np. 1799)
     f1_avg_skill_level    REAL,               -- Średni poziom drużyny (REAL dla precyzyjnej średniej, np. 8.4)
     f1_min_skill_level    INTEGER,            -- Minimalny poziom w drużynie (np. 5)
     f1_max_skill_level    INTEGER,            -- Maksymalny poziom w drużynie (np. 10)
+    f1_premade            INTEGER CHECK(f1_premade IN (0, 1)), 
 
     -- Statystyki przedmeczowe (Frakcja 2)
     f2_win_probability    REAL,               -- np. 0.48
     f2_rating             INTEGER,            -- Średnie ELO drużyny (np. 1768)
-    f2_avg_skill_level    REAL,               
-    f2_min_skill_level    INTEGER,            
-    f2_max_skill_level    INTEGER,            
-    
+    f2_avg_skill_level    REAL,
+    f2_min_skill_level    INTEGER,
+    f2_max_skill_level    INTEGER,
+    f2_premade            INTEGER CHECK(f2_premade IN (0, 1)),
+
     -- Polisa ubezpieczeniowa
     raw_json              TEXT CHECK(raw_json IS NULL OR json_valid(raw_json))
 );
@@ -120,6 +126,9 @@ CREATE TABLE IF NOT EXISTS match_rosters (
     player_id     TEXT NOT NULL,
     team          TEXT NOT NULL CHECK(team IN ('faction1', 'faction2')),     
     membership    TEXT, 
+    skill_level   INTEGER,   -- Poziom FACEIT w momencie meczu 
+    elo_before     INTEGER,   -- ELO przed meczem
+    is_leader     INTEGER CHECK(is_leader IN (0, 1)),   -- czy kapitan drużyny
     PRIMARY KEY (match_id, player_id),
     FOREIGN KEY (match_id) REFERENCES collected_matches(match_id) ON DELETE CASCADE,
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
@@ -138,7 +147,7 @@ CREATE TABLE IF NOT EXISTS player_match_stats (
     skill_level                  INTEGER,   -- Poziom FACEIT w momencie meczu (INTEGER, bo pojedyncza wartość)
     
     -- informacje o wyniku
-    team                         TEXT,      -- Nazwa/ID drużyny
+    team                         TEXT NOT NULL CHECK(team IN ('faction1', 'faction2')),  -- Frakcja, w której grał gracz
     rounds                       INTEGER,   -- Liczba rozegranych rund
     result                       INTEGER NOT NULL CHECK(result IN (0, 1)),   -- 1 wygrana / 0 przegrana
     final_score                  INTEGER,   -- Wynik końcowy drużyny gracza (np. 13)
@@ -219,16 +228,6 @@ CREATE INDEX IF NOT EXISTS idx_pms_match ON player_match_stats(match_id);
 CREATE INDEX IF NOT EXISTS idx_pms_player ON player_match_stats(player_id);
 
 
--- Agregacja metadanych gracza. Przydatne do filtrowania zestawu danych, 
--- np. poprzez odrzucanie tzw. smurf kont (graczy z małą liczbą rozegranych meczów).
-CREATE TABLE IF NOT EXISTS players_meta (
-    player_id     TEXT PRIMARY KEY NOT NULL,
-    nickname      TEXT NOT NULL,
-    country       TEXT,
-    first_seen    INTEGER,
-    matches_count INTEGER DEFAULT 0 NOT NULL,            -- filtr smurfów
-    FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
-);
 
 -- Tabela przechowująca zmaterializowane (gotowe do wejścia w model) macierze cech.
 CREATE TABLE IF NOT EXISTS training_features (
