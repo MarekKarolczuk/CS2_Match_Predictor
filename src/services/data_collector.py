@@ -186,7 +186,7 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
                     elif t_id == f2_id:
                         f2_premade = premade_val
         
-        # brak źródła w API (voting nie zawiera historii veto) — zawsze NULL
+        # brak źródła w API (voting nie zawiera historii veto)- mozliwe, że zawsze na None, ale zostawiłem wrazie 'W'
         map_pick_team = None 
         
         # Serializacja JSON: backup pełnej odpowiedzi API na dysk
