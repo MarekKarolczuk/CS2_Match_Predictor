@@ -128,7 +128,10 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
         region = details.get("region")
         
         raw_calc_elo = details.get("calculate_elo")
-        calculate_elo = (1 if raw_calc_elo else 0) if raw_calc_elo is not None else None
+        if raw_calc_elo is None:
+            calculate_elo = None
+        else:
+            calculate_elo = 1 if raw_calc_elo else 0
        
         # wyciąganie wybranej mapy z procesu Veto
         map_name = "unknown"
