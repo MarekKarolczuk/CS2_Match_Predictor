@@ -1,6 +1,7 @@
 import json
 import time
 from src.db.db_manager import DBManager
+from src.etl.parsers import parse_match_details
 from src.api.faceit_client import (
     get_player_by_nickname,
     get_player_by_player_id,
@@ -65,13 +66,9 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
     """
     Pobiera, weryfikuje i zapisuje historię meczów gracza do tabeli collected_matches.
 
-    Dla każdego zakończonego meczu pobiera szczegóły oraz statystyki rund z API FACEIT, 
-    odrzuca spotkania przerwane/anulowane, wyciąga metadane (tryb, region, veto mapy) 
-    oraz agreguje parametry obu frakcji (rating, skill level, status premade). 
-    Zapisuje przetworzony rekord wraz z surowym backupem JSON do bazy SQLite.
+    Pobiera szczegóły i statystyki z API FACEIT, deleguje ekstrakcję do parse_match_details
+    (co eliminuje fałszywe zera w poziomach umiejętności) i zapisuje rekordy do SQLite.
     """
-    
-    # Pobranie danych z endpointu historycznego
     history_data = get_player_history(player_id, limit)
     
     if not history_data or "items" not in history_data:
@@ -80,22 +77,34 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
         
     matches = history_data.get("items", [])
     
-    # Zapytanie zabezpieczające bazę przed duplikatami
+    # 2d. Zapytanie z 26 kolumnami i 26 znakami ? (dodano raw_stats_json na końcu)
     query = """
-        INSERT OR IGNORE INTO collected_matches 
-        (match_id, game_mode, competition_type, region, map, started_at, finished_at, 
-         winner_team, calculate_elo, f1_score, f2_score, map_pick_team, 
-         f1_win_probability, f1_rating, f1_avg_skill_level, f1_min_skill_level, f1_max_skill_level, f1_premade, 
-         f2_win_probability, f2_rating, f2_avg_skill_level, f2_min_skill_level, f2_max_skill_level, f2_premade, 
-         raw_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR IGNORE INTO collected_matches (
+            match_id, game_mode, competition_type, region, map, 
+            started_at, finished_at, winner_team, calculate_elo, 
+            f1_score, f2_score, map_pick_team, 
+            f1_win_probability, f1_rating, f1_avg_skill_level, 
+            f1_min_skill_level, f1_max_skill_level, f1_premade, 
+            f2_win_probability, f2_rating, f2_avg_skill_level, 
+            f2_min_skill_level, f2_max_skill_level, f2_premade, 
+            raw_json, raw_stats_json
+        ) VALUES (
+            ?, ?, ?, ?, ?,
+            ?, ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?,
+            ?, ?, ?,
+            ?, ?
+        )
     """
     saved_count = 0
 
     for match in matches:
         match_id = match.get("match_id")
 
-        # Filtrowanie meczów przerwanych / anulowanych
+        # Wstępny filtr statusu (oszczędza 2 zapytania HTTP na mecz anulowany/trwający)
         results = match.get("results", {})
         winner = results.get("winner")
         status = str(match.get("status", "")).upper()
@@ -109,7 +118,7 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
         if not started_at or not finished_at:
             continue
 
-        #ponowienie, gdy klient zwrócił None (404/błąd); 429 obsługuje sam klient
+        # Pobranie details z mechanizmem retry
         details = None
         for attempt in range(MAX_RETRIES):
             details = get_match_details(match_id)
@@ -123,88 +132,48 @@ def update_collected_matches(player_id: str, db: DBManager, limit: int = 5) -> b
             print(f"Pominięto {match_id} brak odpowiedzi po {MAX_RETRIES} próbach.")
             continue
 
-        game_mode = match.get("game_mode") or "5v5"  # zabezpieczenie (fallback) przed błędem bazy danych
-        competition_type = details.get("competition_type")
-        region = details.get("region")
-        
-        raw_calc_elo = details.get("calculate_elo")
-        if raw_calc_elo is None:
-            calculate_elo = None
-        else:
-            calculate_elo = 1 if raw_calc_elo else 0
-       
-        # wyciąganie wybranej mapy z procesu Veto
-        map_name = "unknown"
-        try:
-            # W API FACEIT 'pick' to lista tekstowa, np. ["de_vertigo"]
-            picked_list = details.get("voting", {}).get("map", {}).get("pick", [])
-            if picked_list:
-                map_name = picked_list[0]
-        except (KeyError, IndexError, TypeError):
-            map_name = "unknown"
-
-
-        score = results.get("score", {})
-        f1_score = score.get("faction1", 0)
-        f2_score = score.get("faction2", 0)
-        
-        teams = details.get("teams", {})
-        faction1 = teams.get("faction1", {})
-        faction2 = teams.get("faction2", {})
-        
-        f1_stats = faction1.get("stats", {})
-        f1_rating = f1_stats.get("rating")
-        f1_win_probability = f1_stats.get("winProbability")
-        
-        f1_skill_data = f1_stats.get("skillLevel", {}) # UWAGA: stats.skillLevel bywa 0, gdy gracz w drużynie ma ukryte ELO (np. nie rozegrał jeszcze 10 meczów)
-        f1_avg_skill = f1_skill_data.get("average")
-        f1_min_skill = f1_skill_data.get("range", {}).get("min")
-        f1_max_skill = f1_skill_data.get("range", {}).get("max")
-        
-        f2_stats = faction2.get("stats", {})
-        f2_rating = f2_stats.get("rating")
-        f2_win_probability = f2_stats.get("winProbability")
-        
-        f2_skill_data = f2_stats.get("skillLevel", {}) # UWAGA: stats.skillLevel bywa 0, gdy gracz w drużynie ma ukryte ELO (np. nie rozegrał jeszcze 10 meczów)
-        f2_avg_skill = f2_skill_data.get("average")
-        f2_min_skill = f2_skill_data.get("range", {}).get("min")
-        f2_max_skill = f2_skill_data.get("range", {}).get("max")
-
-        # Pobieranie f1_premade i f2_premade z /stats
-        f1_premade = None
-        f2_premade = None
-        f1_id = faction1.get("faction_id")
-        f2_id = faction2.get("faction_id")
-
+        # 2b. Pobranie match_stats od razu (potrzebne do premade i raw_stats_json)
         match_stats = get_match_stats(match_id)
-        if match_stats:
-            rounds = match_stats.get("rounds", [])
-            if rounds:
-                teams_in_stats = rounds[0].get("teams", [])
-                for t in teams_in_stats:
-                    t_id = t.get("team_id")
-                    premade_val = 1 if t.get("premade") else 0
-                    if t_id == f1_id:
-                        f1_premade = premade_val
-                    elif t_id == f2_id:
-                        f2_premade = premade_val
-        
-        # brak źródła w API (voting nie zawiera historii veto)- mozliwe, że zawsze na None, ale zostawiłem wrazie 'W'
-        map_pick_team = None 
-        
-        # Serializacja JSON: backup pełnej odpowiedzi API na dysk
-        raw_json = json.dumps(details)
-        
-        # Zapis do bazy
-        db.execute_write(query, (
-            match_id, game_mode, competition_type, region, map_name, started_at, finished_at,
-            winner, calculate_elo, f1_score, f2_score, map_pick_team,
-            f1_win_probability, f1_rating, f1_avg_skill, f1_min_skill, f1_max_skill, f1_premade,
-            f2_win_probability, f2_rating, f2_avg_skill, f2_min_skill, f2_max_skill, f2_premade,
-            raw_json
-        ))
+
+        # 2c. Przekazanie do przetestowanego parsera z obsługą fail-fast
+        try:
+            parsed = parse_match_details(details, history_item=match, match_stats=match_stats)
+        except ValueError as e:
+            print(f"Pominięto mecz {match_id}: {e}")
+            continue
+
+        # 2e. Przekazanie pól bezpośrednio z obiektu CollectedMatch (dokładnie 26 wartości)
+        params = (
+            parsed.match_id,
+            parsed.game_mode,
+            parsed.competition_type,
+            parsed.region,
+            parsed.map,
+            parsed.started_at,
+            parsed.finished_at,
+            parsed.winner_team,
+            parsed.calculate_elo,
+            parsed.f1_score,
+            parsed.f2_score,
+            parsed.map_pick_team,
+            parsed.f1_win_probability,
+            parsed.f1_rating,
+            parsed.f1_avg_skill_level,
+            parsed.f1_min_skill_level,
+            parsed.f1_max_skill_level,
+            parsed.f1_premade,
+            parsed.f2_win_probability,
+            parsed.f2_rating,
+            parsed.f2_avg_skill_level,
+            parsed.f2_min_skill_level,
+            parsed.f2_max_skill_level,
+            parsed.f2_premade,
+            parsed.raw_json,
+            parsed.raw_stats_json,
+        )
+
+        db.execute_write(query, params)
         saved_count += 1
 
     print(f"Zapisano {saved_count} meczów dla {player_id}.")
     return True
-
