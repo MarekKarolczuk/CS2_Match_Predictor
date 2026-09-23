@@ -8,15 +8,18 @@
 
 -- Przechowuje profile graczy i ich aktualne statystyki,
 CREATE TABLE  IF NOT EXISTS players_cache (
-    player_id     TEXT PRIMARY KEY NOT NULL,
-    nickname      TEXT NOT NULL,
-    country       TEXT,
-    first_seen    INTEGER,
-    skill_level   INTEGER,
-    elo           INTEGER,
-    stats_json    TEXT CHECK(stats_json IS NULL OR json_valid(stats_json)),                -- ogolne statystyki z walidacją JSON
-    matches_count INTEGER DEFAULT 0 NOT NULL,             -- filtr nowych graczy potencjalnych smurfów
-    cached_at     INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
+    player_id         TEXT PRIMARY KEY NOT NULL,
+    nickname          TEXT NOT NULL,
+    country           TEXT,
+    activated_at      INTEGER,
+    skill_level       INTEGER,
+    elo               INTEGER,
+    stats_json        TEXT CHECK(stats_json IS NULL OR json_valid(stats_json)), -- statystyki lifetime w formacie JSON
+    cs2_matches_count INTEGER DEFAULT 0 NOT NULL,                               -- liczba rozegranych meczów CS2 
+    all_matches_count INTEGER DEFAULT 0 NOT NULL,                               -- liczba rozegranych meczów wszystkich gier (CS2 + cs_go). Obecnie tą liczbę zwieksza tylko CS2
+    first_seen        INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)), -- kiedy pierwszy raz wykryto gracza w systemie
+    cached_at         INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)), -- kiedy ostatnio zaktualizowano dane gracza w cache
+    raw_json          TEXT CHECK(raw_json IS NULL OR json_valid(raw_json))
 );
 
 -- Bufor dla konkretnych meczów z API. Zapobiega ponownemu pobieraniu
@@ -26,8 +29,8 @@ CREATE TABLE IF NOT EXISTS matches_cache (
     status        TEXT NOT NULL CHECK(status IN ('ONGOING', 'READY', 'FINISHED', 'ABORTED', 'CANCELLED')),            -- ONGOING / READY / FINISHED /...
     team_a_json   TEXT CHECK(team_a_json IS NULL OR json_valid(team_a_json)),            -- skład A z walidacją JSON
     team_b_json   TEXT CHECK(team_b_json IS NULL OR json_valid(team_b_json)),            -- skład B z walidacją JSON
-    winner        TEXT CHECK(winner IN ('faction1','faction2',NULL)),                    -- 'faction1','faction2',NULL
-    finished_at   INTEGER,                                                                -- (NULL gdy trwa)
+    winner        TEXT CHECK(winner IS NULL OR winner IN ('faction1', 'faction2')),      -- 'faction1','faction2',NULL
+    finished_at   INTEGER,                                                               -- (NULL gdy trwa)
     cached_at     INTEGER DEFAULT (CAST(strftime('%s', 'now') AS INTEGER))
 );
 
@@ -112,7 +115,8 @@ CREATE TABLE IF NOT EXISTS collected_matches (
     f2_premade            INTEGER CHECK(f2_premade IN (0, 1)),
 
     -- Polisa ubezpieczeniowa
-    raw_json              TEXT CHECK(raw_json IS NULL OR json_valid(raw_json))
+    raw_json              TEXT CHECK(raw_json IS NULL OR json_valid(raw_json)),
+    raw_stats_json        TEXT CHECK(raw_stats_json IS NULL OR json_valid(raw_stats_json))
 );
 
 -- Indeksy czasowe dla Time-Series Split (wymóg przy walidacji modeli predykcyjnych)
