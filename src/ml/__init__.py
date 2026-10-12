@@ -1,0 +1,1 @@
+#Folder odpowiedzialny za uzywanie modeli w aplikacji (online)

@@ -1,1 +1,0 @@
-Ten folder będzie odpowiedzialny za ochronę przed wyciekiem danych (Data Leakage) 

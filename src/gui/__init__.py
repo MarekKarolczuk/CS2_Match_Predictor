@@ -1,0 +1,1 @@
+#folder odpowiedzialnby za interfels graficzny aplikacji
