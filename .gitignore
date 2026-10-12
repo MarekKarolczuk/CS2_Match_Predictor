@@ -3,6 +3,7 @@
 
 # --- Folder z lokaną bazą danych ---
 data/
+test_database.sqlite
 
 # --- Środowisko wirtualne pythona ---
 venv/
@@ -12,9 +13,12 @@ env/
 # --- Pliki tymczasowe i cache ---
 __pycache__/
 *.pyc
+.pytest_cache/
 
 # --- Pliki środowiskowe ---
 .vscode/
 
-# --- Pliki testowe ---
-tests/test_database.sqlite
+
+# --- inne ---
+*.log
+.coverage
