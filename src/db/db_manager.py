@@ -19,7 +19,8 @@ class DBManager:
         Automatycznie otwiera połączenie, włącza klucze obce, 
         a po wykonaniu zapytań robi commit lub rollback w przypadku błędu.
         """
-        conn = sqlite3.connect(self.db_path)
+        # timeout=5: czeka do 5s, gdy inny skrypt (np. enrich_history) akurat pisze do bazy
+        conn = sqlite3.connect(self.db_path, timeout=5)
         conn.execute("PRAGMA foreign_keys = ON;")
         cursor = conn.cursor()
         
@@ -50,6 +51,13 @@ class DBManager:
             # Wysłanie tekstu z pliku do bazy
             cursor.executescript(sql_script)
 
+        # tryb WAL pozwala jednemu skryptowi czytać z bazy, gdy drugi do niej pisze.
+        # musi być w osobnym connect(), bo wewnątrz self.transaction() SQLite go nie włączy
+        conn = sqlite3.connect(self.db_path, timeout=5)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+        finally:
+            conn.close()
 
 
     def execute_write(self, query: str, params: tuple = ()) -> None:
