@@ -48,6 +48,11 @@ def _level(val: Any) -> int | None:
     lvl = _safe_int(val)
     return lvl if lvl is not None and 1 <= lvl <= 10 else None
 
+def _elo(val: Any) -> int | None:
+    """ELO FACEIT. Gracz w kalibracji ma w profilu ELO 0 (prawdziwego ELO jeszcze nie ma), więc zwraca None."""
+    elo = _safe_int(val)
+    return elo if elo is not None and elo > 0 else None
+
 # ------------------------------------------------
 # klasy danych reprezentujące rekordy z API FACEIT
 # ------------------------------------------------
@@ -398,7 +403,7 @@ def parse_player_profile(player_data: dict,lifetime_stats: dict | None = None,fi
     # Statystyki zagnieżdżone dla CS2
     cs2_games = player_data.get("games", {}).get("cs2", {})
     skill_level = _level(cs2_games.get("skill_level"))
-    elo = cs2_games.get("faceit_elo")
+    elo = _elo(cs2_games.get("faceit_elo"))  # 0 w kalibracji -> None, żeby AVG() w SQL nie liczył zera jak prawdziwego ELO
 
     # Wyciąganie ilosci rozegranych meczów 
     lifetime = lifetime_stats.get("lifetime", {}) if lifetime_stats else {}
@@ -438,7 +443,7 @@ def parse_player_match_stats(match_stats: dict,details: dict | None = None) -> l
     total_rounds = _safe_int(round_stats.get("Rounds"))
 
     # Mapowanie team_id -> 'faction1'/'faction2' oraz player_id -> skill_level.
-    # Endpoint get_match_stats() nie określa, która drużyna to faction1/faction2, ani nie zawiera poziomów graczy — dane te pochodzą z get_match_details().
+    # Endpoint get_match_stats() nie określa, która drużyna to faction1/faction2, ani nie zawiera poziomów graczy dane te pochodzą z get_match_details().
     team_mapping: dict[str, str] = {}  # np. key: 5ec92bc0-6580-4d64-9a73-6eb12a7260cf -> value: 'faction1'
     skill_mapping: dict[str, int | None] = {}  # np. key: player_id -> value: 10 (poziom 1-10)
     if details:
@@ -460,7 +465,7 @@ def parse_player_match_stats(match_stats: dict,details: dict | None = None) -> l
     teams_data = round_data.get("teams", [])
 
     # Wyniki rundowe obu drużyn według pozycji na liście teams_data (indeks 0 oraz indeks 1).
-    # Kolejność na liście nie musi odpowiadać faction1/faction2 — tablica służy wyłącznie do wyliczenia różnicy rund (score_diff).
+    # Kolejność na liście nie musi odpowiadać faction1/faction2 tablica służy wyłącznie do wyliczenia różnicy rund (score_diff).
     scores: list[int | None] = [
         _safe_int(teams_data[0].get("team_stats", {}).get("Final Score")) if len(teams_data) > 0 else None,
         _safe_int(teams_data[1].get("team_stats", {}).get("Final Score")) if len(teams_data) > 1 else None,
