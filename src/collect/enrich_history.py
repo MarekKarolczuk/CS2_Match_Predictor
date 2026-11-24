@@ -71,14 +71,14 @@ def enrich_single_match(match_id: str,started_at: int,db: DBManager,matches_per_
                 save_player_history(entries, db)
                 total_saved_for_match += len(entries)
         except ValueError as e:
-            logger.error(f"Błąd walidacji danych gracza {p_id} w meczu {match_id}: {e}")
+            logger.exception(f"Błąd walidacji danych gracza {p_id} w meczu {match_id}: {e}")
             has_failure = True
             break
 
         if delay > 0:
             time.sleep(delay)
 
-    # Ustawienie statusu końcowego
+    # FAILED, jeśli dla choć jednego gracza nie udało się pobrać historii (track.py przy starcie zmienia FAILED z powrotem na PENDING)
     new_status = "FAILED" if has_failure else "DONE"
     db.execute_write(
         "UPDATE collected_matches SET history_status = ? WHERE match_id = ?",
@@ -123,11 +123,11 @@ def run_enrichment(limit: Optional[int] = None, delay: float = 0.05, matches_per
             )
 
     except KeyboardInterrupt:
-        logger.warning("\nPrzerwano działanie skryptu przez użytkownika (Ctrl+C). Stan bazy jest spójny.")
+        logger.warning("\nPrzerwano (Ctrl+C). Mecz przerwany w trakcie zostaje PENDING i wróci przy następnym uruchomieniu.")
     finally:
         total_time = (time.time() - start_time) / 60
         logger.info(
-            f"Koniec sesji. Pomyślnie przetworzono {matches_done}/{total} meczów-próbek, "
+            f"Koniec sesji. Przetworzono {matches_done}/{total} meczów-próbek, "
             f"zapisano {total_history_rows} wierszy historii w {total_time:.2f} min."
         )
 

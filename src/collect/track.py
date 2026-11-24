@@ -1,38 +1,46 @@
 """
-track.py — zbieranie meczów FACEIT przez śledzenie graczy, od pustej bazy.
+track.py główny skrypt zbierający mecze FACEIT na żywo (od pustej bazy).
 
-Jak działa:
-  1. Start: gracze z seeds.py (nick -> player_id przez API). Do puli trafia ten, kto grał matchmaking 5v5
-     w ostatnim tygodniu, po --per-level osób na każdy poziom 1-10 (poziom z profilu, nie z koszyka w seeds.py).
-  2. Pula rośnie sama: gracze z zebranych meczów (głównie przeciwnicy śledzonych) zajmują wolne miejsca.
-     Gracz bez meczów matchmakingu przez --inactive-hours wypada z puli, a na jego miejsce wchodzi nowy.
-     Gdy po awansach na jakimś poziomie jest za dużo graczy, wypadają ci, którzy najdawniej grali.
-  3. Co --poll-minutes sprawdza każdemu graczowi /players/{id}/history (1 zapytanie).
-     Nowy mecz matchmakingu 5v5 trafia do kolejki.
-  4. Po --min-delay-minutes od końca meczu zapisuje mecz i robi migawkę wszystkich 10 graczy:
-     profil (ELO po meczu) i lifetime.
-  5. Kontrola: /players/{id}/history każdego gracza. Jeśli ostatnim zakończonym meczem jest ten mecz,
-     migawka jest ważna (snapshot_ok = 1). Z tej samej odpowiedzi zapisuje poziomy i składy 30 poprzednich meczów.
-  6. ELO przed meczem = ELO po meczu - zmiana ELO drużyny,
-     zmiana ELO drużyny = średnie ELO po meczu 5 graczy - rating drużyny (średnie ELO sprzed meczu).
-     FACEIT dodaje małą korektę za indywidualny wkład, więc wynik jest dokładny z tolerancją kilku punktów.
-     Dla śledzonych graczy znamy dokładne ELO przed (elo_before_exact) z poprzedniej migawki: to kontrola wzoru.
-  7. Lifetime przed meczem liczysz w analizie: migawka (lifetime_snapshots.match_id) minus statystyki meczu.
-  8. Historię 30 meczów sprzed meczu (player_history) dociąga enrich_history.py: tutaj --enrich-per-cycle meczów na cykl.
+JAK TEN PLIK ŁĄCZY SIĘ Z RESZTĄ PROJEKTU:
+  - seeds.py             -> lista 86 graczy startowych (ALL_SEEDS) do rozruchu pustej bazy.
+  - faceit_api_client.py -> zapytania HTTP GET do FACEIT Data API v4.
+  - parsers.py           -> zamiana surowych słowników JSON z API na obiekty dataclass.
+  - repository.py        -> gotowe funkcje zapisujące obiekty dataclass do tabel SQLite.
+  - enrich_history.py    -> dociąganie w tle statystyk z 30 poprzednich meczów (tabela player_history).
+  - schema.sql           -> definicja bazy podzielonej na:
+       * STREFĘ 1 (Cache Live):      players_cache, tracked_players, player_friends
+       * STREFĘ 2 (Point-in-Time):   collected_matches, match_rosters, player_match_stats,
+                                     lifetime_snapshots, history_context, history_rosters, player_history
 
-Program ma działać bez przerwy: po restarcie wraca do pracy ze stanem z bazy.
+DLACZEGO SKRYPT DZIAŁA W PĘTLI NA ŻYWO (ZASADA ANTY-LEAKAGE):
+  API FACEIT nie zwraca historycznego ELO ani statystyk lifetime sprzed meczu podaje tylko stan bieżący.
+  Dlatego skrypt śledzi pulę aktywnych graczy (po --per-level na każdy poziom 1-10):
+  1. Wykrywa świeżo zakończony mecz matchmakingu 5v5 i wrzuca go do tabeli `tracker_queue`.
+  2. Czeka `--min-delay-minutes` (domyślnie 5 min), aż serwery FACEIT przeliczą ELO i statystyki.
+  3. Mecz starszy niż MAX_MATCH_AGE_MINUTES (30 min) jest pomijany, bo jego migawka byłaby już nieważna.
+  4. Pobiera szczegóły meczu, statystyki z meczu oraz robi "migawkę" (profil + lifetime) wszystkim 10 graczom.
+  5. Sprawdza w `/history` każdego z 10 graczy, czy ten mecz nadal jest jego ostatnim zakończonym meczem.
+     Jeśli tak -> migawka jest czysta (`snapshot_ok = 1`). Jeśli zdążył zagrać kolejny mecz -> `snapshot_ok = 0`.
+  6. Odtwarza ELO sprzed meczu (`elo_before`) dla obu drużyn:
+       delta_drużyny = średnie_ELO_po_meczu_5_graczy - rating_drużyny_z_pokoju_meczowego
+       elo_before    = elo_after - delta_drużyny
+  7. Dla graczy ze śledzonej puli bierze też ich dokładne ELO sprzed meczu (`elo_before_exact`) zapisane
+     w `tracked_players.last_elo` przy poprzedniej migawce pozwala to mierzyć średni błąd wzoru (MAE).
 
-Uruchomienie (z katalogu projektu, seeds.py obok tego pliku):
- python -m src.collect.track --per-level 40
- python -m src.collect.track --status          # podsumowanie i koniec
+----------------------------------------------------- URUCHOMIENIE -----------------------------------------------------
+URUCHOMIENIE (z głównego katalogu projektu):
+  python -m src.collect.track --per-level 150 --poll-minutes 15 --enrich-per-cycle 0
+  python -m src.collect.track --status    # raport o stanie bazy i koniec (działa też w drugim oknie, obok trackera)
+  python -m src.collect.track --help      # wszystkie opcje i ich wartości domyślne         # wypisuje raport o stanie bazy i kończy
 """
+
 import argparse
-import itertools
 import logging
 import sys
 import time
+from collections.abc import Iterator
 from dataclasses import replace
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any
 
 from src.collect.seeds import ALL_SEEDS
 from src.collect.faceit_api_client import (
@@ -53,6 +61,8 @@ from src.db.repository import (
     save_roster_snapshots,
 )
 from src.db.parsers import (
+    MatchRoster,
+    _elo,
     _level,
     _safe_int,
     lifetime_matches,
@@ -67,139 +77,166 @@ from src.collect.enrich_history import enrich_single_match, get_pending_matches
 
 logger = logging.getLogger("Tracker")
 
-HISTORY_CHECK_LIMIT = 31      # mecz docelowy + 30 poprzednich (poziomy do history_context, składy do history_rosters)
-DETECT_LIMIT = 5              # przy zwykłym sprawdzaniu wystarczy kilka ostatnich meczów
-CATCHUP_LIMIT = 50            # po przerwie: gdy wszystkie 5 ostatnich meczów jest nowych, doczytaj więcej
-MAX_ATTEMPTS = 6              # tyle razy próbuje pobrać mecz, zanim oznaczy FAILED
-MAX_ELO_CHANGE = 70           # większa "zmiana ELO drużyny" oznacza błąd danych -> ELO przed = NULL
-ACTIVE_DAYS_ON_ADD = 7        # dodaje tylko graczy, którzy grali matchmaking w ostatnim tygodniu
-RECHECK_INACTIVE_DAYS = 7     # po tylu dniach nieaktywny gracz (active = 0) może wrócić do puli kandydatów
-QUEUE_BATCH_IN_POLL = 2       # maks. liczba meczów z kolejki obsługiwana między sprawdzeniami dwóch graczy
+# --- STAŁE KONFIGURACYJNE ---
+HISTORY_CHECK_LIMIT = 31      # badany mecz + 30 wcześniejszych meczów (do history_context i history_rosters)
+DETECT_LIMIT = 5              # ile ostatnich meczów pobierać przy zwykłym sprawdzaniu gracza co kilka minut
+MAX_ATTEMPTS = 6              # po ilu nieudanych próbach oznaczyć mecz w tracker_queue jako FAILED
+MAX_ELO_CHANGE = 70           # bezpiecznik: zmiana ELO drużyny > 70 pkt oznacza błąd API -> elo_before = NULL
+ACTIVE_DAYS_ON_ADD = 7        # do puli trafiają tylko gracze z meczem 5v5 matchmaking w ostatnich 7 dniach
+RECHECK_INACTIVE_DAYS = 7     # po ilu dniach wyłączony gracz (active = 0) może wrócić do puli kandydatów
+QUEUE_BATCH_IN_POLL = 2       # ile meczów z kolejki przetworzyć między sprawdzeniami kolejnych graczy
+QUEUE_BATCH_IN_CYCLE = 25     # ile meczów z kolejki obsłużyć na koniec cyklu (25 x 32 zapytania = 800, ok. 3 min bez sprawdzania graczy)
+MAX_MATCH_AGE_MINUTES = 30    # starszy mecz jest pomijany: migawka po 30min po meczu daje ELO sprzed meczu w mniejszej ilosci przypadków (bo gracze którzy zagrają kolejny mecz psują migawkę)
+
+# Pamięć podręczna jednego uruchomienia (resetowana na starcie run_tracker)
+_skip_this_run: set[str] = set()      # player_id pominięte w tym uruchomieniu (np. pełny poziom lub brak odpowiedzi API)
+_seeds_todo: list[str] | None = None  # lista nicków z seeds.py pozostałych do sprawdzenia
 
 
 # ============================================================================
-# Czas (osobne funkcje, żeby testy mogły podmienić zegar)
+# CZAS (osobne funkcje, aby testy jednostkowe mogły podmienić zegar)
 # ============================================================================
 
 def now() -> int:
+    """Zwraca bieżący czas jako Unix timestamp (w sekundach)."""
     return int(time.time())
 
 
 def pause(seconds: float) -> None:
+    """Odczekuje podaną liczbę sekund między zapytaniami do FACEIT API."""
     if seconds > 0:
         time.sleep(seconds)
 
 
 # ============================================================================
-# Pomocnicze
+# FUNKCJE POMOCNICZE (odczyt prostych pól z odpowiedzi API i bazy)
 # ============================================================================
 
-def finished_items(history_response: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Zakończone mecze z /players/{id}/history, od najnowszego."""
+def finished_items(history_response: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Zwraca listę wszystkich zakończonych meczów gracza z odpowiedzi get_player_history(), posortowaną od najnowszego."""
     if not history_response:
         return []
-    items = [it for it in history_response.get("items", []) if str(it.get("status", "")).lower() == "finished"]
+    items = [
+        it for it in history_response.get("items", [])
+        if str(it.get("status", "")).lower() == "finished"
+    ]
     for it in items:
         it["finished_at"] = _safe_int(it.get("finished_at"), 0)
     return sorted(items, key=lambda it: it["finished_at"], reverse=True)
 
 
-def is_matchmaking(item: Dict[str, Any]) -> bool:
-    """Mecz z kolejki matchmakingu 5v5 (bez hubów, FPL, turniejów i wingmana)."""
+def is_matchmaking(item: dict[str, Any]) -> bool:
+    """Zwraca True tylko dla zwykłego matchmakingu 5v5 (pomija huby, turnieje i 2v2) za pomocą get_player_history()"""
     return item.get("game_mode") == "5v5" and item.get("competition_type") == "matchmaking"
 
 
-def profile_elo(profile: Optional[Dict[str, Any]]) -> Optional[int]:
+def profile_elo(profile: dict[str, Any] | None) -> int | None:
+    """Wyciąga aktualne ELO gracza w CS2 ze słownika profilu z get_player_by_nickname() lub get_player_by_player_id() (ELO 0 w kalibracji zwraca None przez _elo)."""
     if not profile:
         return None
-    return _safe_int(((profile.get("games") or {}).get("cs2") or {}).get("faceit_elo"))
+    cs2 = ((profile.get("games") or {}).get("cs2")) or {}
+    return _elo(cs2.get("faceit_elo"))
 
 
-def profile_level(profile: Optional[Dict[str, Any]]) -> Optional[int]:
+def profile_level(profile: dict[str, Any] | None) -> int | None:
+    """Wyciąga aktualny poziom 1-10 gracza w CS2 (poziom 0 z get_player_by_nickname() lub get_player_by_player_id() zwraca None przez _level)."""
     if not profile:
         return None
-    return _level(((profile.get("games") or {}).get("cs2") or {}).get("skill_level"))
+    cs2 = ((profile.get("games") or {}).get("cs2")) or {}
+    return _level(cs2.get("skill_level"))
 
 
-def tracked_rows(db: DBManager, where: str = "active = 1", params: tuple = ()) -> List[Dict[str, Any]]:
-    cols = ["player_id", "nickname", "last_seen_match", "added_at", "level_band", "last_elo", "last_elo_at",
-            "last_matches", "last_seen_finished_at", "last_polled_at", "active"]
+def tracked_rows(db: DBManager,where: str = "active = 1",params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+    """
+    Pobiera wiersze z tabeli tracked_players (Strefa 1) jako listę słowników (klucz = nazwa kolumny).
+    1 wiersz = 1 śledzony gracz, niezależnie od tego, czy jest aktywny (active = 1) czy nie (active = 0).
+
+    db:     instancja DBManager obsługująca połączenie z bazą SQLite.
+    where:  warunek SQL po klauzuli WHERE (domyślnie 'active = 1', czyli tylko aktywni gracze).
+    params: krotka parametrów podstawianych za znaki '?' w warunku where.
+    """
+    cols = [
+        "player_id", "nickname", "last_seen_match", "added_at", "level_band",
+        "last_elo", "last_elo_at", "last_matches", "last_seen_finished_at",
+        "last_polled_at", "active",
+    ]
     rows = db.fetch_all(f"SELECT {', '.join(cols)} FROM tracked_players WHERE {where}", params)
     return [dict(zip(cols, r)) for r in rows]
 
 
 # ============================================================================
-# KROK 1: PULA ŚLEDZONYCH GRACZY
+# ZARZĄDZANIE PULĄ ŚLEDZONYCH GRACZY (tracked_players)
 # ============================================================================
 
-# stan jednego uruchomienia programu (run_tracker zeruje go przy starcie)
-_skip_this_run: set = set()                 # gracze pominięci do końca uruchomienia (poziom ma komplet, brak odpowiedzi API)
-_seeds_todo: Optional[List[str]] = None     # seedy, których jeszcze nie sprawdzono
-
-
-def active_per_level(db: DBManager) -> Dict[int, int]:
-    counts = {lvl: 0 for lvl in range(1, 11)}
-    for lvl, n in db.fetch_all("SELECT level_band, COUNT(*) FROM tracked_players WHERE active = 1 GROUP BY level_band"):
+def active_per_level(db: DBManager) -> dict[int, int]:
+    """Zwraca słownik ile jest aktywnych graczy (active = 1) na każdym poziomie 1-10 w tabeli tracked_players. np. 1 (lvl) : 40 (graczy), 2 (lvl) : 38 (graczy), ... """
+    counts: dict[int, int] = dict.fromkeys(range(1, 11), 0) # to samo co {lvl: 0 for lvl in range(1, 11)}
+    rows = db.fetch_all("SELECT level_band, COUNT(*) FROM tracked_players WHERE active = 1 GROUP BY level_band")
+    for lvl, n in rows:
         if lvl in counts:
             counts[lvl] = n
     return counts
 
 
-def seed_candidates(db: DBManager, delay: float) -> Iterator[Dict[str, Any]]:
+def seed_candidates(db: DBManager, delay: float) -> Iterator[dict[str, Any]]:
     """
-    Gracze z seeds.py, których jeszcze nie ma w aktywnej puli (lub minęła karencja po dezaktywacji).
-    Każdy seed jest sprawdzany najwyżej raz na uruchomienie programu.
+    Pierwsze źródło kandydatów: gracze z listy ALL_SEEDS w pliku seeds.py.
+    Zamienia nick na player_id przez API i pomija graczy już aktywnych lub odrzuconych w ostatnich 7 dniach.
     """
     global _seeds_todo
     cutoff = now() - RECHECK_INACTIVE_DAYS * 86400
+
     if _seeds_todo is None:
-        known = {
-            str(n).lower()
-            for (n,) in db.fetch_all(
-                "SELECT nickname FROM tracked_players WHERE active = 1 OR (deactivated_at IS NOT NULL AND deactivated_at >= ?)",
-                (cutoff,),
-            )
-        }
+        rows = db.fetch_all(
+            "SELECT nickname FROM tracked_players WHERE active = 1 OR (deactivated_at IS NOT NULL AND deactivated_at >= ?)",
+            (cutoff,),
+        )
+        known = {str(n).lower() for (n,) in rows}
         _seeds_todo = [n for n in dict.fromkeys(ALL_SEEDS) if n.lower() not in known]
+
     while _seeds_todo:
         nick = _seeds_todo.pop(0)
         profile = get_player_by_nickname(nick)
         pause(delay)
+
         player_id = (profile or {}).get("player_id")
         if not player_id:
             logger.warning(f"Seed {nick}: API nie zwraca gracza o takim nicku, pomijam.")
             continue
-        if db.fetch_one(
+
+        already_tracked = db.fetch_one(
             "SELECT 1 FROM tracked_players WHERE player_id = ? AND (active = 1 OR (deactivated_at IS NOT NULL AND deactivated_at >= ?))",
             (player_id, cutoff),
-        ):
-            continue    # już aktywny lub niedawno wykluczony
+        )
+        if already_tracked:
+            continue
+
         yield {"player_id": player_id, "nickname": profile.get("nickname") or nick, "level": None}
 
 
-def candidates(db: DBManager, limit: int = 3000) -> Iterator[Dict[str, Any]]:
+def candidates(db: DBManager, limit: int = 3000) -> Iterator[dict[str, Any]]:
     """
-    Gracze z najnowszych zebranych meczów, którzy nie są obecnie śledzeni
-    (lub zostali wyłączeni dawniej niż RECHECK_INACTIVE_DAYS dni temu).
-    Pomija kolegów z drużyny śledzonych graczy (party), bierze np. ich przeciwników.
+    Drugie źródło kandydatów: gracze napotkani w zebranych meczach z ostatnich 3 dni.
+    Pomija kolegów z drużyny (party) śledzonych graczy, więc dobiera głównie ich przeciwników.
+    dzięki temu pula sama rośnie od kilku seedów do pełnych 10 * per_level graczy.
     """
     newest = db.fetch_one("SELECT MAX(finished_at) FROM collected_matches")[0]
     if newest is None:
         return
+
     inactive_cutoff = now() - RECHECK_INACTIVE_DAYS * 86400
     rows = db.fetch_all(
         """
         SELECT mr.player_id, pc.nickname, mr.skill_level, pc.skill_level, pc.cached_at, cm.finished_at
-        FROM match_rosters mr
-        JOIN collected_matches cm ON cm.match_id = mr.match_id
-        JOIN players_cache pc ON pc.player_id = mr.player_id
-        LEFT JOIN tracked_players tp ON tp.player_id = mr.player_id
+        FROM match_rosters AS mr
+        JOIN collected_matches AS cm ON cm.match_id = mr.match_id
+        JOIN players_cache AS pc ON pc.player_id = mr.player_id
+        LEFT JOIN tracked_players AS tp ON tp.player_id = mr.player_id
         WHERE (tp.player_id IS NULL OR (tp.active = 0 AND (tp.deactivated_at IS NULL OR tp.deactivated_at < ?)))
           AND cm.finished_at >= ?
-          -- bez kolegów z drużyny śledzonych graczy: to często ich party, grałyby te same mecze
           AND NOT EXISTS (
-              SELECT 1 FROM match_rosters mr2
-              JOIN tracked_players tp2 ON tp2.player_id = mr2.player_id AND tp2.active = 1
+              SELECT 1 FROM match_rosters AS mr2
+              JOIN tracked_players AS tp2 ON tp2.player_id = mr2.player_id AND tp2.active = 1
               WHERE mr2.match_id = mr.match_id AND mr2.team = mr.team AND mr2.player_id != mr.player_id
           )
         ORDER BY cm.finished_at DESC
@@ -207,168 +244,272 @@ def candidates(db: DBManager, limit: int = 3000) -> Iterator[Dict[str, Any]]:
         """,
         (inactive_cutoff, newest - 3 * 86400, limit),
     )
-    seen = set()
+
+    seen: set[str] = set()
     for pid, nick, roster_lvl, cache_lvl, cached_at, fin in rows:
         if pid in seen:
             continue
         seen.add(pid)
-        # poziom z profilu, jeśli profil pobrano po tym meczu, inaczej poziom z meczu
-        lvl = cache_lvl if (cache_lvl and cached_at and cached_at >= fin) else roster_lvl
+        lvl = cache_lvl if (cache_lvl and cached_at and cached_at >= fin) else roster_lvl  # profil pobrany po tym meczu ma świeższy poziom niż match_rosters
         if lvl:
             yield {"player_id": pid, "nickname": nick, "level": lvl}
 
 
-def add_tracked_player(db: DBManager, player_id: str, nickname: str, delay: float,
-                       allowed_levels: Optional[set] = None) -> Optional[int]:
+def add_tracked_player(db: DBManager, player_id: str, nickname: str, delay: float, allowed_levels: set[int] | None = None) -> int | None:
     """
-    Dodaje gracza do puli: migawka startowa (profil + lifetime) i ostatni znany mecz.
-    Zwraca jego obecny poziom albo None, jeśli gracz nie gra matchmakingu, jego poziom ma już komplet
-    (allowed_levels) albo API nie odpowiada.
+    Sprawdza kandydata i dodaje go do tabeli tracked_players
+    Brak matchmakingu 5v5 w ostatnich 7 dniach -> zapisuje jako active = 0 (karencja 7 dni)
+    Pobiera profil i sprawdza, czy poziom gracza jest potrzebny (allowed_levels).
+    Pobiera statystyki lifetime, zapisuje migawkę startową i aktywuje gracza w puli.
+    Zwraca:
+        int (1-10): poziom dodanego gracza (potrzebny w replenish() do odjęcia 1 z braków na tym poziomie).
+        None:       kandydat został odrzucony lub wystąpił błąd API.
     """
-    hist = get_player_history(player_id, limit=DETECT_LIMIT)
+    history = get_player_history(player_id, limit=DETECT_LIMIT)
     pause(delay)
-    if hist is None:
-        return None     # API nie odpowiada: nie oznaczamy gracza, spróbujemy przy kolejnym uruchomieniu
-    items = finished_items(hist)
-    mm = [it for it in items if is_matchmaking(it)]
-    if not mm or mm[0]["finished_at"] < now() - ACTIVE_DAYS_ON_ADD * 86400:
-        # nie grał matchmakingu 5v5 w ostatnim tygodniu: zapisz jako nieaktywnego z bieżącą datą dezaktywacji
-        t_now = now()
+    if history is None:
+        return None
+
+    items = finished_items(history)
+    matchmaking_5v5 = [item for item in items if is_matchmaking(item)]  # zwraca mecze tylko i wyłącznie 5v5 matchmaking zgodnie z definicją w is_matchmaking()
+    active_cutoff = now() - ACTIVE_DAYS_ON_ADD * 86400
+
+    # Kandydat nieaktywny zapisywany na 7-dniową karencję (active = 0)
+    if not matchmaking_5v5 or matchmaking_5v5[0]["finished_at"] < active_cutoff:
+        current_time = now()
         with db.transaction() as cur:
-            cur.execute("INSERT OR IGNORE INTO players_cache (player_id, nickname) VALUES (?, ?)", (player_id, nickname))
+            # Wpis w players_cache jest wymagany przez klucz obcy (FK) w tracked_players
+            cur.execute(
+                "INSERT OR IGNORE INTO players_cache (player_id, nickname) VALUES (?, ?)",
+                (player_id, nickname),
+            )
             cur.execute(
                 """
                 INSERT INTO tracked_players (player_id, nickname, added_at, active, deactivated_at)
                 VALUES (?, ?, ?, 0, ?)
-                ON CONFLICT(player_id) DO UPDATE SET active = 0, deactivated_at = excluded.deactivated_at
+                ON CONFLICT(player_id) DO UPDATE SET
+                    active = 0,
+                    deactivated_at = excluded.deactivated_at
                 """,
-                (player_id, nickname, t_now, t_now),
+                (player_id, nickname, current_time, current_time),
             )
         return None
 
-    t = now()
+    # Profil i poziom przed lifetime: gracz z poziomu, który ma już komplet, nie kosztuje trzeciego zapytania do API
+    # fetched_at przed zapytaniem, tak samo jak snapshot_at w _collect_player_snapshots. Mecz zakończony w trakcie
+    # zapytania wypadnie wtedy po last_elo_at i exact_before odrzuci last_elo (nie wiadomo, czy ten mecz już w nim jest)
+    fetched_at = now()
     profile = get_player_by_player_id(player_id)
     pause(delay)
-    lifetime = get_player_lifetime_stats(player_id)
-    pause(delay)
+
     level = profile_level(profile)
     if not profile or level is None:
         return None
     if allowed_levels is not None and level not in allowed_levels:
-        return None     # awansował/spadł na poziom, który ma już komplet
+        return None
 
-    parsed = replace(parse_player_profile(profile, lifetime_stats=lifetime), stats_json=None)
-    save_player_profile(parsed, parse_friends(profile), db, fetched_at=t)
-    save_lifetime_snapshot(player_id, lifetime, db, fetched_at=t)
+    # Pobranie statystyk lifetime i zapis migawki startowej
+    lifetime = get_player_lifetime_stats(player_id)
+    pause(delay)
+
+    # parse_player_profile() potrzebuje lifetime do zliczenia meczów. Wyzerowany stats_json=None,
+    # nie dubluje ciężkiego JSON-a w players_cache (odchudzony trafia niżej do lifetime_snapshots)
+    parsed_profile = replace(parse_player_profile(profile, lifetime_stats=lifetime), stats_json=None)
+    save_player_profile(parsed_profile, parse_friends(profile), db, fetched_at=fetched_at)  #  players_cache + player_friends
+    save_lifetime_snapshot(player_id, lifetime, db, fetched_at=fetched_at)                  #  lifetime_snapshots
+
+
+    # Rejestracja aktywnego gracza w puli śledzenia
+    last_match = items[0]
     db.execute_write(
         """
-        INSERT OR REPLACE INTO tracked_players
-            (player_id, nickname, last_seen_match, added_at, level_band, last_elo, last_elo_at, last_matches,
-             last_seen_finished_at, last_polled_at, active, deactivated_at)
+        INSERT OR REPLACE INTO tracked_players (
+            player_id, nickname, last_seen_match, added_at, level_band,
+            last_elo, last_elo_at, last_matches, last_seen_finished_at,
+            last_polled_at, active, deactivated_at
+        )
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
         """,
-        (player_id, profile.get("nickname") or nickname, items[0]["match_id"], t, level, profile_elo(profile), t,
-         lifetime_matches(lifetime), items[0]["finished_at"], t),
+        (
+            player_id,
+            profile.get("nickname") or nickname,
+            last_match["match_id"],
+            fetched_at,
+            level,
+            profile_elo(profile),
+            fetched_at,
+            lifetime_matches(lifetime),
+            last_match["finished_at"],
+            fetched_at,
+        ),
     )
     return level
+
+def _trim_excess_players(db: DBManager, counts: dict[int, int], per_level: int, delay: float, inactive_hours: int) -> None:
+    """
+    Wyłącza nadmiarowych graczy na poziomach przekraczających limit `per_level`
+    (np. po awansach lub spadkach graczy pomiędzy poziomami).
+    Wybiera graczy z najstarszym wpisem `last_elo_at`, wykonuje ostatnie sprawdzenie
+    meczów (`poll_player`) oraz ustawia `active = 0` wraz z czasem wyłączenia (`deactivated_at`).
+    """
+    for lvl, count in counts.items():
+        if count <= per_level:
+            continue
+
+        # Pobiera tylko tylu graczy, o ilu przekroczono limit na danym poziomie
+        excess = tracked_rows(
+            db,
+            "active = 1 AND level_band = ? ORDER BY last_elo_at LIMIT ?",
+            (lvl, count - per_level),
+        )
+        for player in excess:
+            # Ostatni odczyt przed wyłączeniem, aby nie zgubić ostatnich meczów
+            poll_player(db, player, inactive_hours)
+            pause(delay)
+            db.execute_write(
+                "UPDATE tracked_players SET active = 0, deactivated_at = ? WHERE player_id = ?",
+                (now(), player["player_id"]),
+            )
+
+
+def _fill_missing_levels(db: DBManager, missing: dict[int, int], max_new: int, delay: float, skip_ids: set[str]) -> int:
+    """
+    Dobiera nowych graczy na poziomy, na których jest ich mniej niż per_level.
+    Najpierw sprawdza seedy z seeds.py, potem graczy z zebranych meczów.
+    Kończy po dodaniu max_new graczy albo po uzupełnieniu wszystkich braków. Zwraca liczbę dodanych graczy.
+    """
+    added = 0
+    for source in (seed_candidates(db, delay), candidates(db)):
+        for cand in source:
+            if cand["player_id"] in skip_ids:
+                continue
+            # Pomija kandydata, jeśli jego znany poziom ma już komplet graczy
+            if cand["level"] is not None and cand["level"] not in missing:
+                continue
+
+            level = add_tracked_player(
+                db,
+                cand["player_id"],
+                cand["nickname"],
+                delay,
+                allowed_levels=set(missing),
+            )
+            if level is None:
+                # Zapisuje odrzucone ID, aby nie sprawdzać go ponownie w tym samym przebiegu
+                skip_ids.add(cand["player_id"])
+                continue
+
+            added += 1
+            missing[level] -= 1
+            # Usuwa poziom ze słownika braków po osiągnięciu pełnego limitu
+            if missing[level] <= 0:
+                del missing[level]
+            # Warunek końca zaraz po dodaniu gracza, a nie na początku pętli: `for` pobiera kolejnego kandydata, zanim
+            # wejdzie do środka, a przy seedzie to już zdjęcie nicka z listy i zapytanie do API (nick przepadałby)
+            if added >= max_new or not missing:
+                return added
+
+    return added
 
 
 def replenish(db: DBManager, per_level: int, max_new: int, delay: float, inactive_hours: int = 72) -> int:
     """
-    Pilnuje per_level graczy na każdym poziomie 1-10.
-    Za dużo (ktoś awansował albo spadł na ten poziom): wypadają ci, którzy najdawniej grali.
-    Za mało: dochodzą nowi, najpierw seedy, potem gracze z zebranych meczów.
+    Pilnuje, żeby na każdym z 10 poziomów było per_level aktywnych graczy.
+    Nadmiar: wyłącza graczy z najstarszą migawką (last_elo_at).
+    Niedobór: dodaje najwyżej max_new nowych graczy na cykl, z seedów albo z zebranych meczów.
+
+    Zwraca liczbę graczy dodanych w tym cyklu.
     """
     counts = active_per_level(db)
-    for lvl, n in counts.items():
-        if n > per_level:
-            extra = tracked_rows(db, "active = 1 AND level_band = ? ORDER BY last_elo_at LIMIT ?", (lvl, n - per_level))
-            for tp in extra:
-                # ostatnie sprawdzenie historii: mecz skończony od poprzedniego sprawdzenia trafi jeszcze do kolejki
-                poll_player(db, tp, inactive_hours)
-                pause(delay)
-                db.execute_write("UPDATE tracked_players SET active = 0, deactivated_at = ? WHERE player_id = ?",
-                                 (now(), tp["player_id"]))
-    missing = {lvl: per_level - n for lvl, n in counts.items() if n < per_level}
+    _trim_excess_players(db, counts, per_level, delay, inactive_hours)
+
+    # Wyznaczenie brakującej liczby graczy na poszczególnych poziomach
+    missing = {lvl: per_level - count for lvl, count in counts.items() if count < per_level}
     if not missing or max_new <= 0:
         return 0
-    added = 0
-    for cand in itertools.chain(seed_candidates(db, delay), candidates(db)):
-        if cand["player_id"] in _skip_this_run:
-            continue
-        if cand["level"] is not None and cand["level"] not in missing:
-            continue
-        level = add_tracked_player(db, cand["player_id"], cand["nickname"], delay, allowed_levels=set(missing))
-        if level is None:
-            _skip_this_run.add(cand["player_id"])
-            continue
-        added += 1
-        missing[level] -= 1
-        if missing[level] <= 0:
-            del missing[level]
-        # warunek na końcu pętli: nie pobieramy kolejnego kandydata (np. seeda), którego i tak byśmy nie dodali
-        if added >= max_new or not missing:
-            break
+
+    # Dobór nowych graczy i zalogowanie aktualnego stanu puli po zmianie
+    added = _fill_missing_levels(db, missing, max_new, delay, _skip_this_run)
     if added:
-        logger.info(f"Dodano do śledzenia {added} graczy. Aktywni na poziomach 1-10: {list(active_per_level(db).values())}")
+        current_counts = list(active_per_level(db).values())
+        logger.info(f"Dodano do śledzenia {added} graczy. Aktywni na poziomach 1-10: {current_counts}")
     return added
 
-
 # ============================================================================
-# KROK 2: SPRAWDZANIE HISTORII (wykrywanie nowych meczów)
+# SPRAWDZANIE HISTORII GRACZY (kolejkowanie nowych meczów w tracker_queue)
 # ============================================================================
 
-def poll_player(db: DBManager, tp: Dict[str, Any], inactive_hours: int) -> int:
-    """Sprawdza historię jednego gracza; nowe mecze matchmakingu 5v5 dodaje do kolejki."""
-    t = now()
-    hist = get_player_history(tp["player_id"], limit=DETECT_LIMIT)
-    if hist is None:
-        db.execute_write("UPDATE tracked_players SET last_polled_at = ? WHERE player_id = ?", (t, tp["player_id"]))
+def poll_player(db: DBManager, player: dict[str, Any], inactive_hours: int) -> int:
+    """
+    Sprawdza ostatnie mecze pojedynczego śledzonego gracza:
+    - Dopisuje nowe mecze matchmakingu 5v5 (zakończone po last_seen_finished_at) do tracker_queue. 
+    Mecz za stary na migawkę process_queue od razu oznaczy jako SKIPPED, więc w kolejce widać, ile meczów przepada.
+    - Wyłącza gracza z puli (active = 0), jeśli nie rozegrał meczu 5v5 przez inactive_hours.
+
+    Zwraca liczbę nowych meczów dodanych do kolejki.
+    """
+    polled_at = now()
+    last_seen = player["last_seen_finished_at"] or 0
+
+    # 5 ostatnich gier (DETECT_LIMIT) wystarcza. Między sprawdzeniami (co kilkanaście minut) gracz kończy najwyżej jeden mecz,
+    # a starsze mecze po dłuższej przerwie i tak byłyby za stare na migawkę (MAX_MATCH_AGE_MINUTES)
+    history = get_player_history(player["player_id"], limit=DETECT_LIMIT)
+    if history is None:
+        # Aktualizacja czasu mimo błędu API, inaczej gracz zostałby na początku kolejki (ORDER BY last_polled_at)
+        db.execute_write(
+            "UPDATE tracked_players SET last_polled_at = ? WHERE player_id = ?",
+            (polled_at, player["player_id"]),
+        )
         return 0
 
-    items = finished_items(hist)
-    last_seen = tp["last_seen_finished_at"] or 0
-    # po przerwie w pracy programu gracz mógł rozegrać więcej niż 5 meczów: doczytaj dłuższą listę
-    if len(items) >= DETECT_LIMIT and items[-1]["finished_at"] > last_seen:
-        more = get_player_history(tp["player_id"], limit=CATCHUP_LIMIT)
-        if more is not None:
-            items = finished_items(more)
+    items = finished_items(history)
     queued = 0
-    newest_mm = 0
-    for it in items:
-        if it["finished_at"] <= last_seen:
+
+    for match in items:
+        if match["finished_at"] <= last_seen:
             break
-        if is_matchmaking(it):
+        if is_matchmaking(match):
             db.execute_write(
                 "INSERT OR IGNORE INTO tracker_queue (match_id, finished_at, detected_at, detected_by) VALUES (?, ?, ?, ?)",
-                (it["match_id"], it["finished_at"], t, tp["player_id"]),
+                (match["match_id"], match["finished_at"], polled_at, player["player_id"]),
             )
             queued += 1
-            newest_mm = max(newest_mm, it["finished_at"])
 
+    # Aktualizuje zakładkę ostatniego meczu (dowolnego trybu) oraz czas odpytania
     if items and items[0]["finished_at"] > last_seen:
-        last_seen = items[0]["finished_at"]
+        newest_match = items[0]
         db.execute_write(
             "UPDATE tracked_players SET last_seen_match = ?, last_seen_finished_at = ?, last_polled_at = ? WHERE player_id = ?",
-            (items[0]["match_id"], last_seen, t, tp["player_id"]),
+            (newest_match["match_id"], newest_match["finished_at"], polled_at, player["player_id"]),
         )
     else:
-        db.execute_write("UPDATE tracked_players SET last_polled_at = ? WHERE player_id = ?", (t, tp["player_id"]))
-
-    # brak meczów matchmakingu przez inactive_hours -> wypada z puli (replenish dobierze kogoś na jego poziom).
-    reference = max(newest_mm, tp["last_elo_at"] or 0, tp["added_at"] or 0)
-    if reference < t - inactive_hours * 3600:
         db.execute_write(
-            "UPDATE tracked_players SET active = 0, deactivated_at = ? WHERE player_id = ?", (t, tp["player_id"])
+            "UPDATE tracked_players SET last_polled_at = ? WHERE player_id = ?",
+            (polled_at, player["player_id"]),
         )
+
+    # Aktywność liczona z najnowszego meczu 5v5 w odpowiedzi API, także takiego, który był już widziany wcześniej.
+    # Sam last_elo_at nie wystarcza: za stary mecz nie dostaje migawki, więc last_elo_at stoi w miejscu, chociaż gracz gra
+    matchmaking_5v5 = [item for item in items if is_matchmaking(item)]
+    newest_mm_at = matchmaking_5v5[0]["finished_at"] if matchmaking_5v5 else 0
+
+    # Wyłącza gracza, jeśli od ostatniego meczu 5v5, migawki ELO lub dodania minęło ponad inactive_hours
+    last_activity_at = max(newest_mm_at, player["last_elo_at"] or 0, player["added_at"] or 0)
+    if last_activity_at < polled_at - inactive_hours * 3600:
+        db.execute_write(
+            "UPDATE tracked_players SET active = 0, deactivated_at = ? WHERE player_id = ?",
+            (polled_at, player["player_id"]),
+        )
+
     return queued
 
+# ============================================================================
+# PRZETWARZANIE MECZU (migawki 10 graczy i rekonstrukcja ELO sprzed meczu)
+# ============================================================================
 
-# ============================================================================
-# KROK 3: MIGAWKA MECZU
-# ============================================================================
 
 def mark_queue(db: DBManager, match_id: str, status: str, note: str) -> None:
+    """Zapisuje końcowy status meczu w tabeli tracker_queue (DONE, SKIPPED, FAILED)."""
     db.execute_write(
         "UPDATE tracker_queue SET status = ?, note = ?, processed_at = ?, attempts = attempts + 1 WHERE match_id = ?",
         (status, note, now(), match_id),
@@ -376,69 +517,197 @@ def mark_queue(db: DBManager, match_id: str, status: str, note: str) -> None:
 
 
 def retry_or_fail(db: DBManager, match_id: str, attempts: int, note: str) -> None:
+    """Zwiększa licznik prób w tracker_queue; przy osiągnięciu MAX_ATTEMPTS ustawia status FAILED."""
     if attempts + 1 >= MAX_ATTEMPTS:
         mark_queue(db, match_id, "FAILED", note)
     else:
-        db.execute_write("UPDATE tracker_queue SET attempts = attempts + 1, note = ? WHERE match_id = ?", (note, match_id))
+        db.execute_write(
+            "UPDATE tracker_queue SET attempts = attempts + 1, note = ? WHERE match_id = ?",
+            (note, match_id),
+        )
 
 
-def exact_before(
-    tp: Dict[str, Any],
-    items: Optional[List[Dict[str, Any]]],
-    match_id: str,
-    match_finished: int,
-    raw_count: Optional[int] = -1,
-) -> Optional[int]:
+def exact_before(player: dict[str, Any], items: list[dict[str, Any]] | None, match_id: str, match_finished: int, raw_count: int | None = -1) -> int | None:
     """
-    Dokładne ELO przed meczem śledzonego gracza: ELO z jego poprzedniej migawki, o ile
-    między tą migawką a końcem meczu nie skończył się żaden inny jego mecz.
-    Gdy API /history nie odpowiedziało (items is None lub raw_count is None), zwraca None.
+    Zwraca dokładne ELO sprzed meczu (last_elo z poprzedniej migawki śledzonego gracza),
+    jeśli historia potwierdza brak innych zakończonych meczów pomiędzy tamtą migawką a tym spotkaniem.
     """
     if items is None or raw_count is None:
         return None
-    if tp.get("last_elo") is None or tp.get("last_elo_at") is None:
+    if player.get("last_elo") is None or player.get("last_elo_at") is None:
         return None
-    if tp["last_elo_at"] >= match_finished:
+    if player["last_elo_at"] >= match_finished:
         return None
+
     others = [it for it in items if it["match_id"] != match_id]
     fetched_count = len(items) if raw_count == -1 else raw_count
-    covered = fetched_count < HISTORY_CHECK_LIMIT or (others and others[-1]["finished_at"] <= tp["last_elo_at"])
+    # Sprawdzenie, czy pobrane okno historii sięga co najmniej do czasu poprzedniej migawki
+    covered = fetched_count < HISTORY_CHECK_LIMIT or (others and others[-1]["finished_at"] <= player["last_elo_at"])
     if not covered:
         return None
-    if any(tp["last_elo_at"] < it["finished_at"] < match_finished for it in others):
+
+    if any(player["last_elo_at"] < it["finished_at"] < match_finished for it in others):
         return None
-    return tp["last_elo"]
+
+    return player["last_elo"]
 
 
-def team_elo_before(members: List[Any], snaps: Dict[str, Dict[str, Any]], rating: Optional[int],
-                    counts_elo: bool) -> Dict[str, Optional[int]]:
-    """ELO przed meczem dla 5 graczy drużyny albo None, jeśli brakuje choć jednej ważnej migawki."""
-    empty = {m.player_id: None for m in members}
+def team_elo_before(members: list[MatchRoster], snaps: dict[str, dict[str, Any]], rating: int | None, counts_elo: bool) -> dict[str, int | None]:
+    """
+    Odtwarza ELO sprzed meczu dla 5 graczy jednej drużyny:
+      delta = round(średnie_ELO_po_meczu - rating_drużyny_przed_meczem)
+      elo_before = elo_after - delta
+    Wymaga ważnej migawki (`ok == 1`) u wszystkich 5 graczy z drużyny.
+    """
+    empty: dict[str, int | None] = {m.player_id: None for m in members}
     afters = [snaps[m.player_id]["elo_after"] for m in members]
+
     if rating is None or len(members) != 5 or any(a is None for a in afters):
         return empty
     if not all(snaps[m.player_id]["ok"] for m in members):
         return empty
+
     delta = round(sum(afters) / 5 - rating)
     if abs(delta) > MAX_ELO_CHANGE:
         return empty
-    # zmiana 0 w meczu liczonym do ELO = profil jeszcze bez aktualizacji; reguła nie zależy od wyniku meczu
     if counts_elo and delta == 0:
         return empty
+
     return {m.player_id: snaps[m.player_id]["elo_after"] - delta for m in members}
 
 
+def _collect_player_snapshots(roster: list[MatchRoster], match_id: str, delay: float) -> dict[str, dict[str, Any]]:
+    """
+    Pobiera migawki 10 uczestników meczu:
+        Profil (ELO po meczu) i statystyki lifetime wszystkich graczy jak najszybciej po meczu.
+        Historię (31 meczów) każdego gracza w celu weryfikacji ważności migawki (`ok`).
+
+    Kolejność jest celowa: najpierw profile, potem historia. Jeśli historia pobrana po profilu pokazuje,
+    że badany mecz jest nadal ostatni, to profil na pewno nie zawiera kolejnego meczu. Przy odwrotnej
+    kolejności gracz mógłby skończyć mecz między jednym a drugim zapytaniem i nie byłoby tego widać.
+    """
+    snaps: dict[str, dict[str, Any]] = {}
+
+    # pobranie aktualnych profili i statystyk lifetime
+    for member in roster:
+        snapshot_at = now()
+        profile = get_player_by_player_id(member.player_id)
+        pause(delay)
+        lifetime = get_player_lifetime_stats(member.player_id)
+        pause(delay)
+        snaps[member.player_id] = {
+            "profile": profile,
+            "elo_after": profile_elo(profile),
+            "level": profile_level(profile),
+            "snapshot_at": snapshot_at,
+            "matches": lifetime_matches(lifetime),
+            "lifetime": lifetime,
+            "ok": 0,
+            "items": [],
+            "raw_count": None,
+            "hist": None,
+        }
+
+    #  weryfikacja w /history, czy gracz nie dograł kolejnego meczu
+    for member in roster:
+        hist = get_player_history(member.player_id, limit=HISTORY_CHECK_LIMIT)
+        pause(delay)
+        items = finished_items(hist)
+        snap = snaps[member.player_id]
+        snap["hist"] = hist
+        snap["items"] = items
+        snap["raw_count"] = len(hist.get("items", [])) if hist is not None else None
+        snap["ok"] = int(bool(items) and items[0]["match_id"] == match_id)
+
+    return snaps
+
+
+def _build_roster_snapshots(match_id: str, parsed: Any, roster: list[MatchRoster], snaps: dict[str, dict[str, Any]], tracked: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int | None]]:
+    """Wyznacza `elo_before` (z ratingu drużyny) i `elo_before_exact` (dla graczy śledzonych) oraz buduje wiersze migawek."""
+    ratings = {
+        "faction1": _safe_int(parsed.f1_rating),
+        "faction2": _safe_int(parsed.f2_rating),
+    }
+    counts_elo = bool(parsed.calculate_elo)
+    elo_before: dict[str, int | None] = {}
+    for side in ("faction1", "faction2"):
+        members = [r for r in roster if r.team == side]
+        elo_before.update(team_elo_before(members, snaps, ratings[side], counts_elo=counts_elo))
+
+    rows: list[dict[str, Any]] = []
+    for member in roster:
+        snap = snaps[member.player_id]
+        exact = (
+            exact_before(tracked[member.player_id], snap["items"], match_id, parsed.finished_at, raw_count=snap["raw_count"])
+            if member.player_id in tracked
+            else None
+        )
+        rows.append({
+            "match_id": match_id,
+            "player_id": member.player_id,
+            "elo_after": snap["elo_after"],
+            "elo_before": elo_before.get(member.player_id),
+            "elo_before_exact": exact,
+            "snapshot_at": snap["snapshot_at"],
+            "snapshot_ok": snap["ok"],
+        })
+
+    return rows, elo_before
+
+
+def _save_match_data(db: DBManager, match_id: str, parsed: Any, details: dict[str, Any], match_stats: dict[str, Any], roster: list[MatchRoster], snaps: dict[str, dict[str, Any]], rows: list[dict[str, Any]]) -> None:
+    """Zapisuje przetworzony mecz, profile, historię kontekstową oraz migawki graczy do bazy SQLite."""
+    save_collected_match(parsed, details, match_stats, db)
+    for member in roster:
+        snap = snaps[member.player_id]
+        if snap["profile"]:
+            parsed_profile = replace(parse_player_profile(snap["profile"], lifetime_stats=snap["lifetime"]), stats_json=None)
+            save_player_profile(parsed_profile, parse_friends(snap["profile"]), db, fetched_at=snap["snapshot_at"])
+        if snap["hist"]:
+            save_history_context(parse_history_context(member.player_id, snap["hist"]), db)
+            save_history_rosters(parse_history_rosters(snap["hist"]), db)
+        if snap["ok"] and snap["lifetime"]:
+            save_lifetime_snapshot(member.player_id, snap["lifetime"], db, fetched_at=snap["snapshot_at"], match_id=match_id)
+
+    save_roster_snapshots(rows, db)
+
+
+def _update_tracked_elo(db: DBManager, roster: list[MatchRoster], snaps: dict[str, dict[str, Any]], tracked: dict[str, dict[str, Any]]) -> None:
+    """Aktualizuje punkt odniesienia (last_elo, last_elo_at, last_matches) śledzonych graczy obecnych w meczu."""
+    for member in roster:
+        snap = snaps[member.player_id]
+        if member.player_id not in tracked or snap["elo_after"] is None:
+            continue
+        db.execute_write(
+            """
+            UPDATE tracked_players
+            SET last_elo = ?, last_elo_at = ?, last_matches = ?, level_band = COALESCE(?, level_band)
+            WHERE player_id = ?
+            """,
+            (snap["elo_after"], snap["snapshot_at"], snap["matches"], snap["level"], member.player_id),
+        )
+
+
 def process_match(db: DBManager, match_id: str, attempts: int, delay: float) -> str:
-    """Zapisuje mecz, robi migawkę 10 graczy i wylicza ELO przed meczem. Zwraca status kolejki."""
+    """
+    Pobiera pełny zestaw danych o meczu z kolejki i zapisuje go do Strefy 2 (Point-in-Time Store):
+    - Krok A: Pobiera szczegóły i statystyki meczu, parsuje je przez `parse_match_details` (parsers.py).
+    - Krok B i C: Pobiera migawki profili, lifetime i historii 10 graczy oraz weryfikuje `snapshot_ok`.
+    - Krok D: Wylicza `elo_before` oraz `elo_before_exact` dla wszystkich uczestników.
+    - Krok E: Zapisuje dane do bazy SQLite przez funkcje z `repository.py`.
+    - Krok F: Aktualizuje punkt odniesienia (`last_elo`) śledzonych graczy w `tracked_players`.
+    """
     if db.fetch_one("SELECT 1 FROM collected_matches WHERE match_id = ?", (match_id,)):
         mark_queue(db, match_id, "DONE", "mecz był już w bazie")
         return "DONE"
 
+    # --- Krok A: Pobranie i walidacja meczu ---
     details = get_match_details(match_id)
     pause(delay)
     if not details:
         retry_or_fail(db, match_id, attempts, "brak szczegółów meczu")
         return "WAITING"
+
     status = str(details.get("status", "")).upper()
     if status in ("CANCELLED", "ABORTED"):
         mark_queue(db, match_id, "SKIPPED", f"status {status}")
@@ -465,119 +734,53 @@ def process_match(db: DBManager, match_id: str, attempts: int, delay: float) -> 
     roster = parse_roster(details)
     tracked = {tp["player_id"]: tp for tp in tracked_rows(db, "1 = 1")}
 
-    # 1) migawki: profil (ELO po meczu) i lifetime wszystkich 10 graczy (najpierw pobieramy dane z sieci)
-    snaps: Dict[str, Dict[str, Any]] = {}
-    for r in roster:
-        t = now()
-        profile = get_player_by_player_id(r.player_id)
-        pause(delay)
-        lifetime = get_player_lifetime_stats(r.player_id)
-        pause(delay)
-        snaps[r.player_id] = {
-            "profile": profile,
-            "elo_after": profile_elo(profile),
-            "level": profile_level(profile),
-            "snapshot_at": t,
-            "matches": lifetime_matches(lifetime),
-            "lifetime": lifetime,
-            "ok": 0,
-            "items": [],
-            "raw_count": None,
-            "hist": None,
-        }
+    # --- Kroki B–F: Migawki, rekonstrukcja ELO, zapis i aktualizacja puli ---
+    snaps = _collect_player_snapshots(roster, match_id, delay)
+    rows, elo_before = _build_roster_snapshots(match_id, parsed, roster, snaps, tracked)
+    _save_match_data(db, match_id, parsed, details, match_stats, roster, snaps, rows)
+    _update_tracked_elo(db, roster, snaps, tracked)
 
-    # 2) kontrola: czy ostatni zakończony mecz gracza to ten mecz (dopiero PO migawce)
-    for r in roster:
-        hist = get_player_history(r.player_id, limit=HISTORY_CHECK_LIMIT)
-        pause(delay)
-        items = finished_items(hist)
-        snaps[r.player_id]["hist"] = hist
-        snaps[r.player_id]["items"] = items
-        snaps[r.player_id]["raw_count"] = len(hist.get("items", [])) if hist is not None else None
-        snaps[r.player_id]["ok"] = int(bool(items) and items[0]["match_id"] == match_id)
-
-    # 3) ELO przed meczem (wyliczane w pamięci przed zapisem meczu do bazy)
-    teams = details.get("teams") or {}
-    elo_before: Dict[str, Optional[int]] = {}
-    for side in ("faction1", "faction2"):
-        members = [r for r in roster if r.team == side]
-        rating = _safe_int(((teams.get(side) or {}).get("stats") or {}).get("rating"))
-        elo_before.update(team_elo_before(members, snaps, rating, counts_elo=bool(details.get("calculate_elo"))))
-
-    rows = []
-    for r in roster:
-        s = snaps[r.player_id]
-        exact = (
-            exact_before(tracked[r.player_id], s["items"], match_id, parsed.finished_at, raw_count=s["raw_count"])
-            if r.player_id in tracked
-            else None
-        )
-        rows.append({
-            "match_id": match_id,
-            "player_id": r.player_id,
-            "elo_after": s["elo_after"],
-            "elo_before": elo_before.get(r.player_id),
-            "elo_before_exact": exact,
-            "snapshot_at": s["snapshot_at"],
-            "snapshot_ok": s["ok"],
-        })
-
-    # 4) Zapis do bazy dopiero po skompletowaniu wszystkich zapytań HTTP (A1)
-    save_collected_match(parsed, details, match_stats, db)
-    for r in roster:
-        s = snaps[r.player_id]
-        if s["profile"]:
-            parsed_profile = replace(parse_player_profile(s["profile"], lifetime_stats=s["lifetime"]), stats_json=None)
-            save_player_profile(parsed_profile, parse_friends(s["profile"]), db, fetched_at=s["snapshot_at"])
-        if s["hist"]:
-            save_history_context(parse_history_context(r.player_id, s["hist"]), db)
-            save_history_rosters(parse_history_rosters(s["hist"]), db)
-        if s["ok"] and s["lifetime"]:
-            save_lifetime_snapshot(r.player_id, s["lifetime"], db, fetched_at=s["snapshot_at"], match_id=match_id)
-
-    save_roster_snapshots(rows, db)
-
-    # 5) stan śledzonych graczy z tego meczu: nowa migawka staje się punktem odniesienia
-    for r in roster:
-        if r.player_id not in tracked:
-            continue
-        s = snaps[r.player_id]
-        if s["elo_after"] is None:
-            continue
-        db.execute_write(
-            """
-            UPDATE tracked_players
-            SET last_elo = ?, last_elo_at = ?, last_matches = ?, level_band = COALESCE(?, level_band)
-            WHERE player_id = ?
-            """,
-            (s["elo_after"], s["snapshot_at"], s["matches"], s["level"], r.player_id),
-        )
-
-    ok = sum(s["ok"] for s in snaps.values())
-    teams_with_elo = sum(1 for side in ("faction1", "faction2")
-                         if all(elo_before.get(r.player_id) is not None for r in roster if r.team == side))
-    mark_queue(db, match_id, "DONE", f"migawki ważne {ok}/10, ELO przed: {teams_with_elo}/2 drużyny")
+    ok_count = sum(s["ok"] for s in snaps.values())
+    teams_with_elo = sum(
+        1 for side in ("faction1", "faction2")
+        if all(elo_before.get(r.player_id) is not None for r in roster if r.team == side)
+    )
+    mark_queue(db, match_id, "DONE", f"migawki ważne {ok_count}/10, ELO przed: {teams_with_elo}/2 drużyny")
     return "DONE"
 
 
-def process_queue(db: DBManager, min_delay: int, delay: float, limit: Optional[int] = None) -> Dict[str, int]:
-    """Obsługuje kolejkę od najnowszego meczu (DESC), żeby nie tracić ważności świeżych migawek (B3)."""
+def process_queue(db: DBManager, min_delay: int, delay: float, limit: int | None = None) -> dict[str, int]:
+    """
+    Obsługuje gotowe mecze z tracker_queue od najnowszego (DESC), aby migawki były jak najświeższe.
+    Mecze starsze niż MAX_MATCH_AGE_MINUTES najpierw dostają SKIPPED (bez zapytań do API). Przy pierwszym
+    uruchomieniu po przerwie zamyka to od razu wszystkie stare wpisy WAITING.
+    """
+    current_time = now()
+    # Mecze starsze niż MAX_MATCH_AGE_MINUTES (wykryte za późno) dostają SKIPPED
+    # Status SKIPPED zamiast DELETE zachowuje w tracker_queue informację ile meczów odpadło
+    db.execute_write(
+        "UPDATE tracker_queue SET status = 'SKIPPED', note = ?, processed_at = ? WHERE status = 'WAITING' AND finished_at < ?",
+        (f"za stary na migawkę (> {MAX_MATCH_AGE_MINUTES} min)", current_time, current_time - MAX_MATCH_AGE_MINUTES * 60),
+    )
+
+    ready_before = current_time - min_delay
+
     query = (
         "SELECT match_id, attempts FROM tracker_queue "
         "WHERE status = 'WAITING' AND finished_at <= ? "
         "ORDER BY finished_at DESC"
     )
-    params: tuple = (now() - min_delay,)
+    params: tuple[Any, ...] = (ready_before,)
     if limit is not None:
         query += " LIMIT ?"
-        params = (now() - min_delay, limit)
+        params = (ready_before, limit)
 
     due = db.fetch_all(query, params)
-    result: Dict[str, int] = {}
+    result: dict[str, int] = {}
     for match_id, attempts in due:
         try:
             st = process_match(db, match_id, attempts, delay)
-        except Exception as e:  # jeden zepsuty mecz nie może zatrzymać śledzenia
+        except Exception as e:
             logger.exception(f"Błąd przy meczu {match_id}: {e}")
             retry_or_fail(db, match_id, attempts, f"wyjątek: {e}")
             st = "ERROR"
@@ -586,100 +789,122 @@ def process_queue(db: DBManager, min_delay: int, delay: float, limit: Optional[i
 
 
 # ============================================================================
-# KROK 4: HISTORIA 30 MECZÓW (w tym samym procesie)
+# WZBOGACANIE HISTORII 30 MECZÓW (moduł enrich_history.py)
 # ============================================================================
 
-def enrich_some(db: DBManager, n: int, delay: float) -> int:
-    if n <= 0:
+def enrich_some(db: DBManager, limit: int, delay: float) -> int:
+    """
+    Pobiera historię ostatnich 30 gier (tabela `player_history`) dla maksymalnie
+    `limit` spotkań ze statusem PENDING i zwraca liczbę przetworzonych meczów.
+    """
+    if limit <= 0:
         return 0
-    rows = get_pending_matches(db, limit=n)
-    for match_id, started_at in rows:
+
+    pending_matches = get_pending_matches(db, limit=limit)
+    for match_id, started_at in pending_matches:
         enrich_single_match(match_id, started_at, db, delay=delay)
-    return len(rows)
+
+    return len(pending_matches)
 
 
 # ============================================================================
-# KROK 5: PĘTLA GŁÓWNA
+# RAPORTOWANIE STATUSU I GŁÓWNA PĘTLA TRACKERA
 # ============================================================================
+
 
 def print_status(db: DBManager) -> None:
+    """
+    Wypisuje podstawowe statystyki działania trackera: obsadzenie poziomów, stan kolejki oraz liczbę zebranych meczów.
+    Do tego dwie liczby do pilnowania jakości: co kolejka załatwiła w ostatniej godzinie i jak dobre są migawki
+    w ostatnich 200 meczach (cel ze specyfikacji: 10/10 w ponad 95% meczów, średnio poniżej 20 min od końca meczu).
+    """
     counts = active_per_level(db)
-    checked, dropped = db.fetch_one("SELECT COUNT(*), COALESCE(SUM(active = 0), 0) FROM tracked_players")
-    q = dict(db.fetch_all("SELECT status, COUNT(*) FROM tracker_queue GROUP BY status"))
-    m = db.fetch_one(
+    queue_counts = dict(db.fetch_all("SELECT status, COUNT(*) FROM tracker_queue GROUP BY status"))
+    total_matches, history_done = db.fetch_one(
+        "SELECT COUNT(*), COALESCE(SUM(history_status = 'DONE'), 0) FROM collected_matches"
+    )
+
+    # Rosnące SKIPPED w ostatniej godzinie (poza pierwszą godziną po starcie) znaczy, że tracker nie nadąża z pulą graczy
+    done_hour, skipped_hour = db.fetch_one(
+        "SELECT COALESCE(SUM(status = 'DONE'), 0), COALESCE(SUM(status = 'SKIPPED'), 0) FROM tracker_queue WHERE processed_at >= ?",
+        (now() - 3600,),
+    )
+
+    # Jeden wiersz na mecz: ilu graczy ma ważną migawkę i ile sekund minęło od końca meczu do pierwszej migawki.
+    # 200 ostatnich meczów to mniej więcej godzina zbierania, więc starsze wyniki nie przykryją bieżącego problemu
+    recent = db.fetch_all(
         """
-        SELECT COUNT(DISTINCT mr.match_id),
-               SUM(mr.snapshot_ok), COUNT(mr.player_id),
-               SUM(mr.elo_before IS NOT NULL),
-               SUM(mr.elo_before_exact IS NOT NULL AND mr.elo_before IS NOT NULL),
-               AVG(ABS(mr.elo_before - mr.elo_before_exact)),
-               MAX(ABS(mr.elo_before - mr.elo_before_exact))
-        FROM match_rosters mr
+        SELECT SUM(mr.snapshot_ok), MIN(mr.snapshot_at) - cm.finished_at
+        FROM (SELECT match_id, finished_at FROM collected_matches ORDER BY finished_at DESC LIMIT 200) AS cm
+        JOIN match_rosters AS mr ON mr.match_id = cm.match_id
+        GROUP BY cm.match_id
         """
     )
-    done_hist = db.fetch_one("SELECT COUNT(*) FROM collected_matches WHERE history_status = 'DONE'")[0]
-    last_24h = db.fetch_one("SELECT COUNT(*) FROM collected_matches WHERE finished_at >= ?", (now() - 86400,))[0]
-    rosters = db.fetch_one(
-        """
-        SELECT COUNT(DISTINCT hc.match_id),
-               COUNT(DISTINCT CASE WHEN EXISTS (SELECT 1 FROM history_rosters hr WHERE hr.match_id = hc.match_id)
-                                   THEN hc.match_id END)
-        FROM match_rosters mr JOIN history_context hc ON hc.player_id = mr.player_id
-        WHERE mr.match_id = (SELECT match_id FROM collected_matches ORDER BY finished_at DESC LIMIT 1)
-        """
-    )
-    n, ok, rows, with_elo, checks, mae, maxerr = m
-    logger.info(f"Śledzeni na poziomach 1-10: {list(counts.values())} (razem {sum(counts.values())}) | "
-                f"sprawdzonych od początku: {checked}, w tym poza pulą: {dropped}")
-    logger.info(f"Kolejka: {q}")
-    if n:
+    full_ok = sum(1 for ok_count, _ in recent if ok_count == 10)
+    delays_min = [seconds / 60 for _, seconds in recent if seconds is not None]
+
+    logger.info(f"Śledzeni na poziomach 1-10: {list(counts.values())} (razem {sum(counts.values())})")
+    logger.info(f"Kolejka: {queue_counts}")
+    logger.info(f"Ostatnia godzina: obsłużone mecze {done_hour}, pominięte (SKIPPED) {skipped_hour}")
+    logger.info(f"Zebrane mecze: {total_matches} (z historią 30 gier: {history_done})")
+    if recent and delays_min:
         logger.info(
-            f"Mecze: {n} (ostatnie 24 h: {last_24h}, z historią: {done_hist}) | ważne migawki: {ok}/{rows} | "
-            f"ELO przed: {with_elo}/{rows} graczy | kontrola wzoru na {checks or 0} śledzonych: "
-            f"średni błąd {mae if mae is not None else float('nan'):.1f}, maks. {maxerr} pkt ELO"
+            f"Ostatnie {len(recent)} meczów: ważne migawki 10/10 w {full_ok} ({100 * full_ok / len(recent):.0f}%), "
+            f"średnio {sum(delays_min) / len(delays_min):.0f} min od końca meczu do migawki"
         )
-        if rosters and rosters[0]:
-            logger.info(f"Składy z historii (gracze ostatniego meczu): zapisane dla {rosters[1]}/{rosters[0]} meczów")
 
 
-def run_tracker(per_level: int, poll_minutes: float, min_delay_minutes: float, inactive_hours: int,
-                enrich_per_cycle: int, max_new_per_cycle: int, delay: float, idle_seconds: float,
-                max_cycles: Optional[int] = None) -> None:
+def _poll_due_players(db: DBManager, poll_interval: int, min_delay: int, inactive_hours: int, delay: float) -> None:
+    """Odpytuje aktywnych graczy wymagających sprawdzenia i na bieżąco przetwarza drobne paczki z kolejki."""
+    # Najdawniej sprawdzani idą pierwsi (NULL, czyli "jeszcze nigdy", SQLite stawia na początku). Dziś tę kolejność daje
+    # już indeks idx_tracked_poll, ORDER BY ją gwarantuje: przy spóźnionym obiegu nie czekają zawsze ci sami z końca listy
+    due_players = tracked_rows(
+        db,
+        "active = 1 AND (last_polled_at IS NULL OR last_polled_at <= ?) ORDER BY last_polled_at",
+        (now() - poll_interval,),
+    )
+    for player in due_players:
+        try:
+            poll_player(db, player, inactive_hours)
+        except Exception as e:
+            logger.exception(f"Błąd przy sprawdzaniu gracza {player['nickname']}: {e}")
+        pause(delay)
+        # Przetwarzanie małych paczek już w trakcie odpytywania minimalizuje opóźnienie migawek po meczu
+        process_queue(db, min_delay, delay, limit=QUEUE_BATCH_IN_POLL)
+
+
+def run_tracker(per_level: int, poll_minutes: float, min_delay_minutes: float, inactive_hours: int, enrich_per_cycle: int, max_new_per_cycle: int, delay: float, idle_seconds: float, max_cycles: int | None = None) -> None:
+    """
+    Pętla trackera. W każdym obiegu uzupełnia pulę graczy, sprawdza ich ostatnie mecze, obsługuje kolejkę
+    i dociąga historię 30 gier, a co godzinę wypisuje raport. max_cycles jest dla testów (None = do Ctrl+C).
+    """
     global _seeds_todo
     db = DBManager()
     db.init_database()
-    _seeds_todo = None          # seedy spoza tracked_players sprawdzamy od nowa przy każdym uruchomieniu
+    _seeds_todo = None
     _skip_this_run.clear()
-    # mecze, którym nie udało się pobrać historii (np. chwilowy błąd API), dostają kolejną próbę po restarcie
+
+    # Ponowienie meczów, dla których wzbogacanie historii zakończyło się błędem w poprzednim uruchomieniu
     db.execute_write("UPDATE collected_matches SET history_status = 'PENDING' WHERE history_status = 'FAILED'")
 
     poll_interval = int(poll_minutes * 60)
     min_delay = int(min_delay_minutes * 60)
     cycle = 0
     last_report = 0
+
     logger.info(f"Start śledzenia: {per_level} graczy na poziom, sprawdzanie co {poll_minutes} min (Ctrl+C kończy).")
     try:
         while True:
             try:
                 replenish(db, per_level, max_new_per_cycle, delay, inactive_hours)
-
-                due = tracked_rows(db, "active = 1 AND (last_polled_at IS NULL OR last_polled_at <= ?)",
-                                   (now() - poll_interval,))
-                for tp in due:
-                    try:
-                        poll_player(db, tp, inactive_hours)
-                    except Exception as e:  # jeden gracz nie może zatrzymać sprawdzania pozostałych
-                        logger.exception(f"Błąd przy sprawdzaniu gracza {tp['nickname']}: {e}")
-                    pause(delay)
-                    # obsługujemy do QUEUE_BATCH_IN_POLL świeżych meczów między graczami (B3)
-                    process_queue(db, min_delay, delay, limit=QUEUE_BATCH_IN_POLL)
-
-                process_queue(db, min_delay, delay)
+                _poll_due_players(db, poll_interval, min_delay, inactive_hours, delay)
+                process_queue(db, min_delay, delay, limit=QUEUE_BATCH_IN_CYCLE) # Limit, bo w czasie obsługi kolejki nikt nie sprawdza graczy, a ich nowe mecze się starzeją
                 enrich_some(db, enrich_per_cycle, delay)
 
-                if now() - last_report >= 3600:
+                current_time = now()
+                if current_time - last_report >= 3600:
                     print_status(db)
-                    last_report = now()
+                    last_report = current_time
             except Exception as e:
                 logger.exception(f"Błąd w cyklu śledzenia: {e}")
 
@@ -688,7 +913,7 @@ def run_tracker(per_level: int, poll_minutes: float, min_delay_minutes: float, i
                 break
             pause(idle_seconds)
     except KeyboardInterrupt:
-        logger.warning("Zatrzymano (Ctrl+C). Stan jest w bazie, po ponownym uruchomieniu śledzenie wraca.")
+        logger.warning("Zatrzymano (Ctrl+C). Kolejka zostaje w bazie, po ponownym uruchomieniu tracker zacznie od niej.")
     finally:
         print_status(db)
 
@@ -706,6 +931,11 @@ def main() -> None:
     parser.add_argument("--status", action="store_true", help="Pokaż podsumowanie i zakończ.")
     args = parser.parse_args()
 
+    # Mecz staje się gotowy po --min-delay-minutes, a po MAX_MATCH_AGE_MINUTES jest pomijany.
+    # Przy opóźnieniu MAX_MATCH_AGE_MINUTES (30 min) lub więcej każdy mecz zostałby pominięty, zanim byłby gotowy, i tracker nie zebrałby nic
+    if args.min_delay_minutes >= MAX_MATCH_AGE_MINUTES:
+        parser.error(f"--min-delay-minutes musi być mniejsze niż {MAX_MATCH_AGE_MINUTES}")
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
@@ -719,8 +949,16 @@ def main() -> None:
         print_status(db)
         return
 
-    run_tracker(args.per_level, args.poll_minutes, args.min_delay_minutes, args.inactive_hours,
-                args.enrich_per_cycle, args.max_new_per_cycle, args.delay, args.idle_seconds)
+    run_tracker(
+        args.per_level,
+        args.poll_minutes,
+        args.min_delay_minutes,
+        args.inactive_hours,
+        args.enrich_per_cycle,
+        args.max_new_per_cycle,
+        args.delay,
+        args.idle_seconds,
+    )
 
 
 if __name__ == "__main__":
