@@ -1,6 +1,6 @@
 # CS2 Match Predictor
 
-Program szacuje przed startem meczu CS2 w kolejce FACEIT Europe 5v5, która drużyna wygra. Model uczy się na 25 159 meczach z okresu od 27.09.2026 do 30.11.2026 (9 dni zbierania), a w bazie są też migawki statystyk 159 580 graczy z FACEIT Data API. Mecz opisuje 130 cech, każda to różnica między drużynami (`A - B`), a model jest oceniany zawsze na meczach nowszych niż te, na których się uczył.
+Program szacuje przed startem meczu CS2 w kolejce FACEIT Europe 5v5, która drużyna wygra. Model uczy się na 25 159 meczach z okresu od 27.09.2026 do 30.11.2026 (9 dni zbierania), a w bazie są też migawki statystyk 159 580 graczy z FACEIT Data API. Mecz opisuje 130 cech, każda to różnica między drużynami (`Faction 1 - Faction 2`), a model jest oceniany zawsze na meczach nowszych niż te, na których się uczył.
 
 ![Widok aplikacji](assets/gui.png)
 
@@ -23,11 +23,10 @@ flowchart LR
     BUILD -. "ta sama funkcja" .- ROW
 ```
 
-Do treningu i do prognozy na żywo cechy liczy ta sama funkcja `build_feature_row`. Bierze tylko gry zakończone przed startem meczu (`finished_at < started_at`), co sprawdza `tests/test_leakage.py`.
+Do treningu i do prognozy na żywo cechy liczy ta sama funkcja `build_feature_row`. Bierze tylko gry zakończone przed startem meczu (`finished_at < started_at`)
 
 ## Od czego zacząć
 
-Notatniki są zapisane razem z wynikami, można je czytać na GitHubie bez uruchamiania.
 
 1. [`notebooks/analiza_danych.ipynb`](notebooks/analiza_danych.ipynb): zbiór, grupy cech, braki, podział po czasie.
 2. [`notebooks/wyniki_modelu.ipynb`](notebooks/wyniki_modelu.ipynb): porównanie modeli, kalibracja, błędy, wagi cech, holdout.
@@ -63,7 +62,7 @@ Potrzebny jest Python 3.12.
 
 ```bash
 pip install -r requirements.txt
-python -m pytest                            # 126 testów, bez klucza API i bazy
+python -m pytest                           
 ```
 
 Do prognozy trzeba skopiować `.env.example` do `.env` i wpisać swój `FACEIT_API_KEY`. Mecz nie może być zakończony.
@@ -78,5 +77,6 @@ W repozytorium są:
 - `data/model.joblib`: wytrenowany model,
 - `data/features.csv`: zbiór cech do treningu i notatników,
 - `data/features_do_podgladu.xlsx`: podgląd tabeli cech w Excelu.
+-   `tests/test_data`: przykładowe odpowiedzi z API 
 
 Poza repozytorium są bazy SQLite (11 tabel, ok. 14,2 GB każda). Bez kopii `data/cs2_frozen_2026-11-30.sqlite` nie da się przeliczyć notatników od zera ani zbudować `features.csv`.
