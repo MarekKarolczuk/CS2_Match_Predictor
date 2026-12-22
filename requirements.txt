@@ -9,14 +9,20 @@ numpy==1.26.4
 # --- Uczenie maszynowe i modele ---
 scikit-learn==1.5.0
 xgboost==2.1.0
-shap==0.46.0
 joblib==1.4.2
 
 
 # --- Wizualizacja danych ---
 matplotlib==3.9.0
 seaborn==0.13.2
-plotly==5.22.0
+
+# --- Notebook i zapis do Excela ---
+ipykernel==7.4.0
+scipy==1.17.1
+openpyxl==3.1.5
+
+# --- Okno aplikacji ---
+PyQt6==6.12.1
 
 # --- Testy ---
 pytest==9.1.1

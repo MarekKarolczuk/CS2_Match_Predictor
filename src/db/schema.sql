@@ -1,33 +1,14 @@
--- ===================================================================
---   STREFA 1: CACHE LIVE (stan bieżący) -> Wiersze opisują aktualny stan gracza. Każde pobranie z API nadpisuje poprzednie wartości (np. ELO po ostatnim meczu).
---   STREFA 2: POINT-IN-TIME STORE (historia i migawki) -> Wiersze opisują konkretny mecz lub migawkę z określonego momentu w czasie. Dane domenowe raz zapisane nie ulegają zmianie (zmieniają się wyłącznie techniczne statusy kolejek: history_status, tracker_queue).
---
---   Czy dane domenowe wiersza zmienią się po ponownym pobraniu z API?
---     |tak -> STREFA 1 (CACHE LIVE)|           |nie -> STREFA 2 (POINT-IN-TIME STORE)|
--- ----------------------------------------------------------------------
---   ZASADA ANTY-LEAKAGE: Do predykcji meczu docelowego wolno użyć wyłącznie informacji znanych PRZED jego rozpoczęciem (started_at).
---   - Granica dla meczu docelowego: started_at (moment startu meczu).
---   - Warunek dla meczów z historii gracza: history.finished_at < target.started_at (mecz historyczny musiał zakończyć się przed startem meczu przewidzianego).
---   Przykład: Gracz miał przed meczem 1221 ELO, wygrał (+25), więc w profilu pobranym po meczu ma 1246 (players_cache.elo, Strefa 1). Użycie wartości 1246 w treningu spowodowałoby wyciek informacji z przyszłości. Dlatego model korzysta z ELO sprzed meczu zapisanego w match_rosters.elo_before (Strefa 2).
--- ----------------------------------------------------------------------
---   ZASTOSOWANIE STREF W SYSTEMIE
---
---   1. Zbieranie danych (track.py działa w pętli ciągłej, enrich_history.py dociąga historię graczy):
---        Strefa 1: utrzymuje pulę śledzonych graczy (tracked_players) i ich aktualne profile (players_cache).
---        Strefa 2: gromadzi zebrane mecze, migawki pomeczowe oraz historię sprzed meczu.
---
---   2. Trening modelu: WYŁĄCZNIE Strefa 2.
---   3. Predykcja meczu na żywo w aplikacji: Strefa 1 (aktualne profile graczy w lobby) oraz Strefa 2 (ich dotychczasowa historia).
--- ======================================================================
--- WAŻNE: SQLite wymaga włączenia kluczy obcych (PRAGMA foreign_keys = ON) przy każdym nowym połączeniu z bazą.
--- W klasie DBManager (db_manager.py) instrukcja ta jest wykonywana automatycznie przy otwieraniu połączenia w metodzie transaction().
+-- Baza ma dwie części:
+-- 1. Stan bieżący (nadpisywany przy kolejnych pobraniach z API).
+-- 2. Historia i migawki meczowe (zapisywane raz, zmieniają się tylko statusy kolejek).
+-- Granica czasowa cech: mecze z historii muszą mieć finished_at < started_at.
+-- Trening korzysta z części historycznej oraz z kraju i daty konta w players_cache.
+-- Predykcja na żywo pobiera dane bezpośrednio z API.
+-- PRAGMA foreign_keys = ON ustawia DBManager.transaction(), bo SQLite domyślnie nie sprawdza kluczy obcych.
 
--- ═══════════════════════════════════════════════════════════════════════
--- ════════ STREFA 1: CACHE LIVE ════════
--- ═══════════════════════════════════════════════════════════════════════
+-- Stan bieżący graczy
 
 -- Obecny profil gracza służy jako cel kluczy obcych (FK) 
--- oraz do predykcji live w GUI tuż przed meczem
 CREATE TABLE  IF NOT EXISTS players_cache (
     player_id         TEXT PRIMARY KEY NOT NULL,
     nickname          TEXT NOT NULL,
@@ -60,11 +41,11 @@ CREATE TABLE IF NOT EXISTS tracked_players (
     deactivated_at         INTEGER,      -- kiedy wypadł z puli (brak gier)
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE -- blokuje dodanie do tracked_players gracza, którego nie ma w players_cache
 );
--- szybkie pobieranie aktywnych graczy oczekujących na sprawdzenie (active = 1 AND last_polled_at <= ?).
+
 CREATE INDEX IF NOT EXISTS idx_tracked_poll ON tracked_players(active, last_polled_at);
 
 
--- Powiązania między graczami. Lista znajomych to stan z chwili pobrania profilu.
+--  Znajomi z profilu gracza, kolejne pobrania dopisują nowych
 CREATE TABLE IF NOT EXISTS player_friends (
     player_id  TEXT NOT NULL,
     friend_id  TEXT NOT NULL,
@@ -72,15 +53,13 @@ CREATE TABLE IF NOT EXISTS player_friends (
     PRIMARY KEY (player_id, friend_id),
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
 );
--- Indeks przyspieszający wyszukiwanie w drugą stronę
+
 CREATE INDEX IF NOT EXISTS idx_friend ON player_friends(friend_id);
 
 
--- ═══════════════════════════════════════════════════════════════════════
--- ════════ STREFA 2: POINT-IN-TIME STORE (trening, anty-leakage) ════════
--- ═══════════════════════════════════════════════════════════════════════
+-- Dane historyczne i migawki meczowe
 
--- lista zebranych, zakończonych meczów ogólne statystyki drużyn bez podziałów na konkretnych graczy tylko na drużyny.
+-- lista zebranych, zakończonych meczów ogólne statystyki drużyn bez podziałów na konkretnych graczy tylko na drużyny
 CREATE TABLE IF NOT EXISTS collected_matches (
     match_id              TEXT PRIMARY KEY NOT NULL,
     game_mode             TEXT NOT NULL,       -- np. "5v5", "1v1", "2v2"
@@ -119,18 +98,13 @@ CREATE TABLE IF NOT EXISTS collected_matches (
 
 );
 
--- Optymalizacja podziału zbioru danych (Time-Series Split w uczeniu maszynowym wg momentu rozpoczęcia)
+
 CREATE INDEX IF NOT EXISTS idx_cm_started_at ON collected_matches(started_at);
-
--- szybkie pobieranie najnowszych meczów dla puli kandydatów 
 CREATE INDEX IF NOT EXISTS idx_matches_time ON collected_matches(finished_at);
-
--- szybkie wybieranie meczów oczekujących na pobranie historii (WHERE history_status = 'PENDING')
 CREATE INDEX IF NOT EXISTS idx_cm_history_status ON collected_matches(history_status);
 
 
--- Tabela łącznikowa (10 graczy na mecz) z rekonstrukcją stanu przedmeczowego graczy.
--- Przechowuje skład, wyliczone ELO sprzed meczu oraz weryfikację spójności migawek.
+-- Składy meczów (10 graczy na mecz) i stan migawek
 CREATE TABLE IF NOT EXISTS match_rosters (
     match_id          TEXT NOT NULL,
     player_id         TEXT NOT NULL,
@@ -141,7 +115,7 @@ CREATE TABLE IF NOT EXISTS match_rosters (
 
     -- Rekonstrukcja stanu ELO sprzed meczu
     elo_after         INTEGER,   -- ELO z profilu po meczu (!!! zawiera wynik meczu, NIE UŻYWAĆ w cechach ML !!!)
-    elo_before        INTEGER,   -- ELO sprzed meczu (estymowane/szacowane z delty drużyny, dostępne dla wszystkich 10 graczy)
+    elo_before        INTEGER,   -- ELO sprzed meczu (estymowane/szacowane z delty drużyny, dostępne dla wszystkich 10 graczy),ale  zależy od wyniku, więc nie będzie cechą
     elo_before_exact  INTEGER,   -- Prawdziwe ELO z poprzedniej migawki (tylko śledzeni gracze, dzieki temu mogę zweryfikować błąd estymacji)
 
     -- Integralność migawek
@@ -154,7 +128,6 @@ CREATE TABLE IF NOT EXISTS match_rosters (
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
 );
 
--- Indeks do wyszukiwania historii i meczów danego gracza.
 CREATE INDEX IF NOT EXISTS idx_roster_player ON match_rosters(player_id);
 CREATE INDEX IF NOT EXISTS idx_roster_match ON match_rosters(match_id);
 
@@ -248,8 +221,7 @@ CREATE INDEX IF NOT EXISTS idx_pms_match ON player_match_stats(match_id);
 CREATE INDEX IF NOT EXISTS idx_pms_player ON player_match_stats(player_id);
 
 
--- tabela przechowująca forma historyczną zawodników przed analizowanym meczem
--- Tabela różni się od player_match_stats tym, że zawiera mecze archiwalne sprzed okresu monitoringu
+-- Mecze archiwalne graczy dociągane przez enrich_history.py do liczenia między innymi formy
 CREATE TABLE IF NOT EXISTS player_history (
     player_id      TEXT NOT NULL,
     match_id       TEXT NOT NULL,
@@ -272,7 +244,7 @@ CREATE TABLE IF NOT EXISTS player_history (
     triple_kills   INTEGER,      
     quadro_kills   INTEGER,      
     penta_kills    INTEGER,      
-    competition_id TEXT,         -- żeby liczyć formę tylko z kolejki 5v5
+    competition_id TEXT,         
     PRIMARY KEY (player_id, match_id),
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
 );
@@ -280,8 +252,7 @@ CREATE TABLE IF NOT EXISTS player_history (
 CREATE INDEX IF NOT EXISTS idx_ph_player_time ON player_history(player_id, finished_at);
 
 
--- spis meczów historycznych (ostatnie 'x' spotkań każdego gracza przed rozpoczęciem meczu docelowego).
--- pełne składy meczów pobieraj z history_rosters (złączenie po match_id).Sprawdza, na jakim poziomie były wcześniejsze mecze gracza.
+-- Poziom przeciwników i drużyny w meczach archiwalnych (pełne składy są w history_rosters)
 CREATE TABLE IF NOT EXISTS history_context (
     player_id       TEXT NOT NULL,
     match_id        TEXT NOT NULL,
@@ -295,7 +266,6 @@ CREATE TABLE IF NOT EXISTS history_context (
     FOREIGN KEY (player_id) REFERENCES players_cache(player_id) ON DELETE CASCADE
 );
 
--- Optymalizacja okna czasowego formy gracza (np. ostatnie 10 meczy przed meczem docelowym)
 CREATE INDEX IF NOT EXISTS idx_hc_player_time ON history_context(player_id, finished_at);
 
 
@@ -312,9 +282,7 @@ CREATE TABLE IF NOT EXISTS history_rosters (
 ) WITHOUT ROWID;
 
 
--- Archiwum migawek statystyk kariery gracza (lifetime) pobieranych bezpośrednio po meczu.
--- Umożliwia odtworzenie profilu stylu gry (granaty, snajperka, clutche) sprzed rozpoczęcia spotkania 
--- poprzez odjęcie statystyk rozegranego meczu od zagregowanej sumy z profilu.
+-- Migawki lifetime pobierane po meczu. Stan przedmeczowy powstaje przez odjęcie badanego meczu
 CREATE TABLE IF NOT EXISTS lifetime_snapshots (
     player_id   TEXT NOT NULL,
     fetched_at  INTEGER NOT NULL,           -- kiedy pobrano 
@@ -323,12 +291,10 @@ CREATE TABLE IF NOT EXISTS lifetime_snapshots (
     match_id    TEXT NOT NULL DEFAULT '',   -- match_id = mecz, po którym track.py zrobił migawkę 
     PRIMARY KEY (player_id, fetched_at, match_id)
 );
--- Indeks wspierający wyszukiwanie migawek powiązanych z konkretnym spotkaniem
+
 CREATE INDEX IF NOT EXISTS idx_ls_match ON lifetime_snapshots(match_id);
 
--- kolejka zadań dla track.py. Mecz czeka, aż API zwróci statystyki,
--- potem track.py pobiera profile i lifetime wszystkich 10 graczy.
--- Tabela zapobiega utracie danych w razie restartu skryptu lub błędu sieci.
+-- Kolejka meczów czekających na pobranie pełnych statystyk i migawek w track.py
 CREATE TABLE IF NOT EXISTS tracker_queue (
     match_id      TEXT PRIMARY KEY NOT NULL,
     finished_at   INTEGER NOT NULL,          -- Czas zakończenia meczu (baza do odliczenia kilku minut opóźnienia)
@@ -340,6 +306,5 @@ CREATE TABLE IF NOT EXISTS tracker_queue (
     processed_at  INTEGER                    -- Kiedy faktycznie pobrano dane i zapisano do bazy
 );
 
--- Przyspiesza pobieranie oczekujących meczów posortowanych od najstarszych
 CREATE INDEX IF NOT EXISTS idx_tq_status ON tracker_queue(status, finished_at);
 

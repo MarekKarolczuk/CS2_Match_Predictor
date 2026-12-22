@@ -1,6 +1,5 @@
 """
 Definicje seedów podzielone na koszyki ELO / Skill Level.
-Uzupełniaj listy nickami graczy z platformy FACEIT.
 """
 
 # Koszyk 1: Level 1–3 (Początkujący)
@@ -21,7 +20,6 @@ SEEDS_LVL_4_7: list[str] = [
 
 # Koszyk 3: Level 8–9 (Mid_elo)
 SEEDS_LVL_8_9: list[str] = [
-    # "nick3",
     "jetsukao", "Devian", "Marazo", "PalmR0", "_nexcs", "skyqu1k", "0negin",
     "kkogaj","sku1yak", "Ve1ngeer", "PACANVADIDAS", "snookieee", "whif", "dof1",
 ]

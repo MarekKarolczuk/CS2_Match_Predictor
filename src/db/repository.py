@@ -46,7 +46,7 @@ def _save_match_children(cur, details: Dict[str, Any], match_stats: Dict[str, An
     # player_match_stats mapowanie pól dataclass na schemat tabeli
     player_stats_list = parse_player_match_stats(match_stats, details=details)
     if player_stats_list:
-        stat_cols = [f.name for f in fields(PlayerMatchStats)] # nazwy kolumn i wartości brane automatycznie z pól dataclass (pola w parsers.py muszą być 1:1 ze schema.sql)
+        stat_cols = [f.name for f in fields(PlayerMatchStats)] 
         placeholders = ", ".join("?" * len(stat_cols))
         cur.executemany(
             f"INSERT OR IGNORE INTO player_match_stats ({', '.join(stat_cols)}) VALUES ({placeholders})",
@@ -84,7 +84,7 @@ def save_player_profile(profile: PlayerCache, friends_ids: List[str], db: DBMana
             "INSERT OR IGNORE INTO player_friends (player_id, friend_id, fetched_at) VALUES (?, ?, ?)",
             [(profile.player_id, f_id, fetched_at) for f_id in friends_ids],
         )
-        # Nadpisanie mutowalnych danych profilu (Strefa 1) bez naruszania kluczy obcych i first_seen
+        # Nadpisanie danych profilu bez naruszania kluczy obcych i first_seen
         cur.execute(
             """
             UPDATE players_cache
@@ -137,7 +137,7 @@ def save_player_history(entries: List[PlayerHistoryEntry], db: DBManager) -> Non
     if not rows:
         return
 
-    col_names = ", ".join(f.name for f in fields(PlayerHistoryEntry)) # nazwy kolumn i wartości brane automatycznie z pól dataclass (pola w parsers.py muszą być 1:1 ze schema.sql)
+    col_names = ", ".join(f.name for f in fields(PlayerHistoryEntry)) 
     placeholders = ", ".join("?" for _ in fields(PlayerHistoryEntry))
     db.execute_write_many(
         f"INSERT OR IGNORE INTO player_history ({col_names}) VALUES ({placeholders})",
@@ -149,7 +149,7 @@ def save_history_context(entries: Iterable[HistoryContext], db: DBManager) -> No
     rows = [astuple(e) for e in entries]
     if not rows:
         return
-    col_names = ", ".join(f.name for f in fields(HistoryContext)) # nazwy kolumn i wartości brane automatycznie z pól dataclass (pola w parsers.py muszą być 1:1 ze schema.sql)
+    col_names = ", ".join(f.name for f in fields(HistoryContext)) 
     placeholders = ", ".join("?" for _ in fields(HistoryContext))
     db.execute_write_many(f"INSERT OR IGNORE INTO history_context ({col_names}) VALUES ({placeholders})", rows)
 
@@ -158,7 +158,7 @@ def save_history_rosters(entries: Iterable[HistoryRoster], db: DBManager) -> Non
     rows = [astuple(e) for e in entries]
     if not rows:
         return
-    col_names = ", ".join(f.name for f in fields(HistoryRoster)) # nazwy kolumn i wartości brane automatycznie z pól dataclass (pola w parsers.py muszą być 1:1 ze schema.sql)
+    col_names = ", ".join(f.name for f in fields(HistoryRoster))
     placeholders = ", ".join("?" for _ in fields(HistoryRoster))
     db.execute_write_many(f"INSERT OR IGNORE INTO history_rosters ({col_names}) VALUES ({placeholders})", rows)
 

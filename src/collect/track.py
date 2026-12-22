@@ -1,37 +1,33 @@
 """
-track.py główny skrypt zbierający mecze FACEIT na żywo (od pustej bazy).
+track.py główny skrypt zbierający mecze FACEIT
 
-JAK TEN PLIK ŁĄCZY SIĘ Z RESZTĄ PROJEKTU:
-  - seeds.py             -> lista 86 graczy startowych (ALL_SEEDS) do rozruchu pustej bazy.
-  - faceit_api_client.py -> zapytania HTTP GET do FACEIT Data API v4.
-  - parsers.py           -> zamiana surowych słowników JSON z API na obiekty dataclass.
-  - repository.py        -> gotowe funkcje zapisujące obiekty dataclass do tabel SQLite.
-  - enrich_history.py    -> dociąganie w tle statystyk z 30 poprzednich meczów (tabela player_history).
-  - schema.sql           -> definicja bazy podzielonej na:
-       * STREFĘ 1 (Cache Live):      players_cache, tracked_players, player_friends
-       * STREFĘ 2 (Point-in-Time):   collected_matches, match_rosters, player_match_stats,
-                                     lifetime_snapshots, history_context, history_rosters, player_history
+Jak łączy się z innymi plikami:
+  - seeds.py             -> lista 86 graczy startowych (ALL_SEEDS) do rozruchu pustej bazy
+  - faceit_api_client.py -> zapytania do API
+  - parsers.py           -> zamiana surowych słowników JSON z API na obiekty dataclass
+  - repository.py        -> gotowe funkcje zapisujące obiekty dataclass do tabel SQLite
+  - enrich_history.py    -> pobieranie statystyk z 30 poprzednich meczów 
+  - schema.sql           -> tworzenie tabel w bazie SQLite 
 
 DLACZEGO SKRYPT DZIAŁA W PĘTLI NA ŻYWO (ZASADA ANTY-LEAKAGE):
   API FACEIT nie zwraca historycznego ELO ani statystyk lifetime sprzed meczu podaje tylko stan bieżący.
-  Dlatego skrypt śledzi pulę aktywnych graczy (po --per-level na każdy poziom 1-10):
+  Dlatego skrypt śledzi pulę aktywnych graczy:
   1. Wykrywa świeżo zakończony mecz matchmakingu 5v5 i wrzuca go do tabeli `tracker_queue`.
-  2. Czeka `--min-delay-minutes` (domyślnie 5 min), aż serwery FACEIT przeliczą ELO i statystyki.
-  3. Mecz starszy niż MAX_MATCH_AGE_MINUTES (30 min) jest pomijany, bo jego migawka byłaby już nieważna.
+  2. Czeka `min-delay-minutes` (domyślnie 5 min), aż serwery FACEIT przeliczą ELO i statystyki.
+  3. Mecz starszy niż MAX_MATCH_AGE_MINUTES (30 min) jest pomijany, bo jego migawka mogłaby być nieważna.
   4. Pobiera szczegóły meczu, statystyki z meczu oraz robi "migawkę" (profil + lifetime) wszystkim 10 graczom.
   5. Sprawdza w `/history` każdego z 10 graczy, czy ten mecz nadal jest jego ostatnim zakończonym meczem.
-     Jeśli tak -> migawka jest czysta (`snapshot_ok = 1`). Jeśli zdążył zagrać kolejny mecz -> `snapshot_ok = 0`.
+     Jeśli tak to migawka jest czysta (`snapshot_ok = 1`). Jeśli nie to najprawdopodobniej zdążył zagrać kolejny mecz (`snapshot_ok = 0`).
   6. Odtwarza ELO sprzed meczu (`elo_before`) dla obu drużyn:
        delta_drużyny = średnie_ELO_po_meczu_5_graczy - rating_drużyny_z_pokoju_meczowego
        elo_before    = elo_after - delta_drużyny
-  7. Dla graczy ze śledzonej puli bierze też ich dokładne ELO sprzed meczu (`elo_before_exact`) zapisane
-     w `tracked_players.last_elo` przy poprzedniej migawce pozwala to mierzyć średni błąd wzoru (MAE).
+  7. Dla graczy ze śledzonej puli bierze też ich dokładne ELO sprzed meczu (`elo_before_exact`) zapisane w `tracked_players.last_elo` 
 
 ----------------------------------------------------- URUCHOMIENIE -----------------------------------------------------
 URUCHOMIENIE (z głównego katalogu projektu):
   python -m src.collect.track --per-level 150 --poll-minutes 15 --enrich-per-cycle 0
   python -m src.collect.track --status    # raport o stanie bazy i koniec (działa też w drugim oknie, obok trackera)
-  python -m src.collect.track --help      # wszystkie opcje i ich wartości domyślne         # wypisuje raport o stanie bazy i kończy
+  python -m src.collect.track --help      # wszystkie opcje i ich wartości domyślne         
 """
 
 import argparse
@@ -77,7 +73,7 @@ from src.collect.enrich_history import enrich_single_match, get_pending_matches
 
 logger = logging.getLogger("Tracker")
 
-# --- STAŁE KONFIGURACYJNE ---
+#  STAŁE KONFIGURACYJNE 
 HISTORY_CHECK_LIMIT = 31      # badany mecz + 30 wcześniejszych meczów (do history_context i history_rosters)
 DETECT_LIMIT = 5              # ile ostatnich meczów pobierać przy zwykłym sprawdzaniu gracza co kilka minut
 MAX_ATTEMPTS = 6              # po ilu nieudanych próbach oznaczyć mecz w tracker_queue jako FAILED
@@ -148,7 +144,7 @@ def profile_level(profile: dict[str, Any] | None) -> int | None:
 
 def tracked_rows(db: DBManager,where: str = "active = 1",params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
     """
-    Pobiera wiersze z tabeli tracked_players (Strefa 1) jako listę słowników (klucz = nazwa kolumny).
+    Pobiera wiersze z tabeli tracked_players jako listę słowników (klucz = nazwa kolumny).
     1 wiersz = 1 śledzony gracz, niezależnie od tego, czy jest aktywny (active = 1) czy nie (active = 0).
 
     db:     instancja DBManager obsługująca połączenie z bazą SQLite.
@@ -689,19 +685,13 @@ def _update_tracked_elo(db: DBManager, roster: list[MatchRoster], snaps: dict[st
 
 
 def process_match(db: DBManager, match_id: str, attempts: int, delay: float) -> str:
-    """
-    Pobiera pełny zestaw danych o meczu z kolejki i zapisuje go do Strefy 2 (Point-in-Time Store):
-    - Krok A: Pobiera szczegóły i statystyki meczu, parsuje je przez `parse_match_details` (parsers.py).
-    - Krok B i C: Pobiera migawki profili, lifetime i historii 10 graczy oraz weryfikuje `snapshot_ok`.
-    - Krok D: Wylicza `elo_before` oraz `elo_before_exact` dla wszystkich uczestników.
-    - Krok E: Zapisuje dane do bazy SQLite przez funkcje z `repository.py`.
-    - Krok F: Aktualizuje punkt odniesienia (`last_elo`) śledzonych graczy w `tracked_players`.
-    """
+    """Pobiera dane zakończonego meczu z API, zbiera migawki graczy i zapisuje je do bazy"""
+
     if db.fetch_one("SELECT 1 FROM collected_matches WHERE match_id = ?", (match_id,)):
         mark_queue(db, match_id, "DONE", "mecz był już w bazie")
         return "DONE"
 
-    # --- Krok A: Pobranie i walidacja meczu ---
+    # Pobranie i walidacja meczu 
     details = get_match_details(match_id)
     pause(delay)
     if not details:
@@ -734,7 +724,7 @@ def process_match(db: DBManager, match_id: str, attempts: int, delay: float) -> 
     roster = parse_roster(details)
     tracked = {tp["player_id"]: tp for tp in tracked_rows(db, "1 = 1")}
 
-    # --- Kroki B–F: Migawki, rekonstrukcja ELO, zapis i aktualizacja puli ---
+    # Migawki, rekonstrukcja ELO, zapis i aktualizacja puli 
     snaps = _collect_player_snapshots(roster, match_id, delay)
     rows, elo_before = _build_roster_snapshots(match_id, parsed, roster, snaps, tracked)
     _save_match_data(db, match_id, parsed, details, match_stats, roster, snaps, rows)
@@ -815,8 +805,7 @@ def enrich_some(db: DBManager, limit: int, delay: float) -> int:
 def print_status(db: DBManager) -> None:
     """
     Wypisuje podstawowe statystyki działania trackera: obsadzenie poziomów, stan kolejki oraz liczbę zebranych meczów.
-    Do tego dwie liczby do pilnowania jakości: co kolejka załatwiła w ostatniej godzinie i jak dobre są migawki
-    w ostatnich 200 meczach (cel ze specyfikacji: 10/10 w ponad 95% meczów, średnio poniżej 20 min od końca meczu).
+    Do tego dwie liczby do pilnowania jakości: co kolejka załatwiła w ostatniej godzinie i jak dobre są migawki w ostatnich 200 meczach 
     """
     counts = active_per_level(db)
     queue_counts = dict(db.fetch_all("SELECT status, COUNT(*) FROM tracker_queue GROUP BY status"))

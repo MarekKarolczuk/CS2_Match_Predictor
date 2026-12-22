@@ -1,15 +1,18 @@
-# zarzadzanie bazą danych SQLite w Pythonie z wykorzystaniem Context Managera do bezpiecznego wykonywania transakcji
-# oraz inicjatyzacja bazy danych na podstawie pliku SQL
+# Zarządzanie bazą danych SQLite w Pythonie: Context Manager do bezpiecznego wykonywania transakcji,
+# połączenie tylko do odczytu, kopia bazy oraz inicjalizacja bazy na podstawie pliku SQL
+import os
 import sqlite3
-import os 
 from contextlib import contextmanager
+from pathlib import Path
+
+from src.paths import DB_PATH, SCHEMA_PATH
 
 class DBManager:
     """
     Główna klasa zarządzająca połączeniem z bazą danych SQLite.
     Odpowiada za inicjalizację tabel oraz bezpieczne wykonywanie transakcji.
     """
-    def __init__(self, db_path: str = "data/cs2_database.sqlite") -> None:
+    def __init__(self, db_path: str | Path = DB_PATH) -> None:
         self.db_path = db_path
 
     @contextmanager
@@ -34,7 +37,36 @@ class DBManager:
             cursor.close()
             conn.close()
 
-    def init_database(self, schema_path: str = "src/db/schema.sql") -> None:
+    def connect_read_only(self) -> sqlite3.Connection:
+        """
+        Połączenie tylko do odczytu (mode=ro) dla budowy zbioru i aplikacji. Przez nie nie da się niczego
+        w bazie zmienić, a dzięki trybowi WAL czyta nawet wtedy, gdy tracker akurat zapisuje.
+        """
+        path = Path(self.db_path).resolve()
+        if not path.exists():
+            raise FileNotFoundError(f"Nie ma pliku bazy: {path}")
+        # as_uri() zamienia spacje i polskie znaki w ścieżce na zapis, który SQLite rozumie w adresie file:
+        return sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=10)
+
+    def backup_to(self, target_path: str | Path) -> None:
+        """
+        Kopia całej bazy do nowego pliku (zamrożona baza do pracy). Kopię robi SQLite, więc trafiają do niej
+        też zapisy, które czekają jeszcze w pliku -wal i których zwykłe skopiowanie pliku by nie złapało.
+        Kopia dostaje zwykły tryb dziennika (DELETE), czyli jest jednym plikiem, bez -wal i -shm.
+        Istniejącego pliku nie nadpisuje.
+        """
+        if Path(target_path).exists():
+            raise FileExistsError(f"Plik już istnieje: {target_path}. Kopii się nie nadpisuje, zmień datę w nazwie (FROZEN_DB_PATH w src/paths.py).")
+        source = self.connect_read_only()
+        target = sqlite3.connect(target_path)
+        try:
+            source.backup(target)
+            target.execute("PRAGMA journal_mode=DELETE;")
+        finally:
+            target.close()
+            source.close()   
+
+    def init_database(self, schema_path: str | Path = SCHEMA_PATH) -> None:
         """
         Tworzy strukturę bazy danych na podstawie pliku SQL.
         """
