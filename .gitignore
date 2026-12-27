@@ -1,9 +1,19 @@
 # --- Plik konfiguracyjny. z kluczami api ---
 .env 
 
-# --- Folder z lokaną bazą danych ---
-data/
-test_database.sqlite
+# --- Dane i modele zostają ---
+data/*
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+!data/features.csv
+!data/model_lr.joblib
+!data/model_xgb.joblib
+!data/model_tabpack.joblib
+!data/tabpack_kumo.npz
+!data/tabpack_kumo_foldy.csv
+!data/model_xgb.joblib
+!data/model_tabpack.joblib
 
 # --- Środowisko wirtualne pythona ---
 venv/
