@@ -1,6 +1,6 @@
 """
-Czytelne nazwy kolumn do wydruku w konsoli i do notatnika wyników. Słownik obejmuje 30 kolumn, które najczęściej są wśród
-5 powodów szansy (99,7% powodów na treningu). Pozostałe kolumny zostają pod swoją nazwą.
+Czytelne nazwy kolumn do aplikacji, konsoli i notatnika wyników. 
+Słownik obejmuje kolumny, które najczęściej są wśród powodów szansy. Pozostałe kolumny zostają pod swoją nazwą.
 """
 
 LABELS = {
@@ -34,6 +34,17 @@ LABELS = {
     "hours_since_diff": "przerwa od ostatniej gry",
     "top30_multi_diff": "najwięcej multikilli w drużynie",
     "low30_hs_diff": "najniższy HS% w drużynie",
+    "form5_kd_diff": "K/D z 5 ostatnich gier",
+    "form10_kd_diff": "K/D z 10 ostatnich gier",
+    "form20_kd_diff": "K/D z 20 ostatnich gier",
+    "form20_winrate_diff": "wygrane z 20 ostatnich gier",
+    "med30_adr_diff": "typowy ADR z 30 ostatnich gier (mediana)",
+    "clutch_1v1_diff": "wygrane sytuacje 1 na 1",
+    "form10_adr_diff": "ADR z 10 ostatnich gier",
+    "form5_adr_diff": "ADR z 5 ostatnich gier",
+    "form5_kr_diff": "zabójstwa na rundę z 5 ostatnich gier",
+    "med30_kd_diff": "typowe K/D z 30 ostatnich gier (mediana)",
+
 }
 
 

@@ -32,4 +32,4 @@ def test_form_labels_name_their_window():
 def test_label_known_and_unknown_column():
     """Testuje nazwę do pokazania (opis ze słownika, a bez opisu nazwa kolumny bez końcówki _diff)."""
     assert label("rating_diff") == "rating drużyny (ELO)"
-    assert label("form20_kd_diff") == "form20_kd"
+    assert label("form20_hs_diff") == "form20_hs"
