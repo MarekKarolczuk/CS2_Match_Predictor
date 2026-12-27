@@ -36,7 +36,7 @@ def games_before(games: list[dict], started_at: int, limit: int = HISTORY_LIMIT)
 
 
 def mean_or_none(values) -> float | None:
-    """Średnia z wartości bez None. Bez wartości zwraca None (nie 0), żeby brak danych nie udawał zera."""
+    """Średnia z wartości bez None. Bez wartości zwraca None (nie 0), żeby brak danych nie był liczony jako 0."""
     values = [v for v in values if v is not None]
     return fmean(values) if values else None
 

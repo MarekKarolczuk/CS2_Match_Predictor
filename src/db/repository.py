@@ -27,7 +27,7 @@ def _now() -> int:
 def _save_match_children(cur, details: Dict[str, Any], match_stats: Dict[str, Any]) -> None:
     roster_list = parse_roster(details)
 
-    # w meczu grają też obcy gracze spoza puli trzeba wyrzucic ich id + nick do players_cache,
+    # w meczu grają też obcy gracze spoza puli trzeba wrzucić ich id + nick do players_cache,
     # żeby nie wywaliło błędu klucza obcego (FK) przy zapisie do match_rosters i player_match_stats
     cur.executemany(
         "INSERT OR IGNORE INTO players_cache (player_id, nickname) VALUES (?, ?)",

@@ -2,7 +2,7 @@
 build_features.py buduje zbiór danych: jeden wiersz = jeden mecz i wszystkie kolumny ze wszystkich źródeł.
 Nic tu nie jest odrzucane, o tym, które kolumny zostają, decyduje dopiero analiza na części treningowej.
 
-WYNIK: data/features.csv (data/ nie idzie do repo, bo plik ma identyfikatory meczów).
+WYNIK: data/features.csv (plik jest w repo).
 Zbiór kończy się na ostatnim meczu z pobraną historią, więc enrich nie musi nadążać za trackerem.
 Budowa czyta zamrożoną kopię bazy (FROZEN_DB_PATH w src/paths.py), a nie bazę trackera, więc z tej samej
 kopii zawsze wychodzi ten sam zbiór, a tracker może w tym czasie pracować.

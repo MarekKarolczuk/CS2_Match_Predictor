@@ -92,7 +92,7 @@ GROUP_COLUMNS = {
 def group_of(column: str) -> str:
     """
     Zwraca grupę kolumny po nazwie, np. form10_kd_diff -> "forma", med30_adr_diff -> "forma_odporna".
-    Kolumna bez grupy to ValueError, żeby nowa kolumna nie wpadła nigdzie po cichu.
+    Kolumna bez grupy to ValueError, żeby nowa kolumna nie została pominięta.
     """
     name = column.removesuffix("_diff")
     for group, names in GROUP_COLUMNS.items():

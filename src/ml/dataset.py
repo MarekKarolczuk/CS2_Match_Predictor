@@ -1,6 +1,5 @@
 """
-Zbiór dla modelu mecze z features.csv posortowane po kolei w czasie, podział na trening i holdout
-oraz lustro meczu (ten sam mecz opisany od strony faction 2).
+Zbiór dla modelu mecze z features.csv posortowane po kolei w czasie, podział na trening i holdout oraz lustro meczu.
 """
 import numpy as np
 import pandas as pd
@@ -31,6 +30,6 @@ def feature_columns(df: pd.DataFrame) -> list[str]:
 def mirror(X: pd.DataFrame, y) -> tuple[pd.DataFrame, np.ndarray]:
     """
     Lustro: drużyny zamienione miejscami, więc każda różnica zmienia znak, a wynik to 1 - y.
-    Czyli jeśli faction1 wygrała, to w lustrze faction2 przegrała.
+    Jeśli wygrała faction1 (y = 1), w lustrze wygrywa faction2 (y = 0)
     """
     return -X, 1 - np.asarray(y)

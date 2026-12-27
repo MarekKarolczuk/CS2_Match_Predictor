@@ -1,6 +1,5 @@
 """
-Cechy z ostatnich meczów gracza, ale nie z jego statystyk, tylko z tego, z kim i przeciw komu grał.
-Dane pochodzą z endpointu /history (tabele history_context i history_rosters).
+Cechy z tego, z kim i przeciw komu gracz ostatnio grał. Dane pochodzą z endpointu /history (tabele history_context i history_rosters).
 
 Dwie grupy cech:
   - kontekst: jak mocnych rywali gracz ostatnio spotykał, jak sobie z nimi radził i czy jego poziom ostatnio rósł albo spadał
@@ -46,8 +45,7 @@ def player_context(games: list[dict], level_now: int | None) -> dict:
 def premade_groups(contexts: list[list[dict]]) -> dict:
     """
     Sprawdza, czy w drużynie są gracze, którzy grają razem (duo, trio i większe stacki).
-    Party nie widać w lobby, więc funkcja zgaduje je z historii: jeśli 2 graczy z drużyny w ostatnich
-    grach co najmniej PREMADE_MIN_GAMES razy grało po tej samej stronie, to raczej nie przypadek, tylko party.
+    Party nie widać w lobby, więc funkcja zgaduje je z historii. Za party uznaje graczy z drużyny, którzy w ostatnich grach co najmniej PREMADE_MIN_GAMES razy grali po tej samej stronie..
 
     Zwraca dwie liczby:
       - premade_pairs: ile par graczy gra razem w stacku każdy gra z każdym, więc duo to 1 para, trio 3, czwórka 6, a pełna piątka 10 par
