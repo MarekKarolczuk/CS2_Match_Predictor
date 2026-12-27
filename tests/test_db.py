@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from src.db.db_manager import DBManager
 from src.db.parsers import parse_player_profile
 from src.db.repository import save_player_profile
@@ -22,3 +24,16 @@ def test_second_profile_save_keeps_tracked_player_and_first_seen(tmp_path):
 
     assert db.fetch_one("SELECT COUNT(*) FROM tracked_players") == (1,)
     assert db.fetch_one("SELECT first_seen FROM players_cache") == (1,)
+
+
+def test_error_in_transaction_leaves_nothing_saved(tmp_path):
+    """Błąd w środku transakcji cofa też zapis, który wcześniej się udał."""
+    db = DBManager(tmp_path / "test.sqlite")
+    db.init_database()
+
+    with pytest.raises(ValueError, match="błąd po zapisie"):
+        with db.transaction() as cur:
+            cur.execute("INSERT INTO players_cache (player_id, nickname) VALUES ('p1', 'gracz')")
+            raise ValueError("błąd po zapisie")
+
+    assert db.fetch_one("SELECT COUNT(*) FROM players_cache") == (0,)
