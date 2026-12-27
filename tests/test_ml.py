@@ -1,4 +1,4 @@
-"""Testy modeli: podział po czasie, lustro, symetria szans obu modeli, wkłady kolumn, macierz pomyłek
+"""Testy modeli: podział po czasie, lustro, symetria szans modeli, wkłady kolumn, macierz pomyłek
 i kontrakt 130 kolumn."""
 import joblib
 import numpy as np
@@ -6,10 +6,11 @@ import pandas as pd
 import pytest
 
 from src.ml.dataset import feature_columns, mirror, split_holdout
-from src.ml.model import MirroredXGB, SymmetricLR
+from src.ml.model import MirroredXGB, SymmetricLR, TabPackNet
 from src.ml import train
+from src.ml.save_models import save
 from src.ml.train import confusion, logloss_gap, scores
-from src.paths import FEATURES_CSV
+from src.paths import DATA_DIR, FEATURES_CSV
 
 
 def small_table(n: int = 400) -> pd.DataFrame:
@@ -157,12 +158,12 @@ def test_feature_columns_contract_130():
 
 
 def test_holdout_done_blocks_second_measurement(monkeypatch, tmp_path):
-    monkeypatch.setattr(train, "MODEL_PATH", tmp_path / "model.joblib")
+    monkeypatch.setattr(train, "MODEL_LR_PATH", tmp_path / "model.joblib")
 
-    joblib.dump({"holdout": None}, train.MODEL_PATH)
+    joblib.dump({"holdout": None}, train.MODEL_LR_PATH)
     assert train.holdout_done() is False
 
-    joblib.dump({"holdout": {"AUC": 0.6}}, train.MODEL_PATH)
+    joblib.dump({"holdout": {"AUC": 0.6}}, train.MODEL_LR_PATH)
     assert train.holdout_done() is True
 
 
@@ -174,3 +175,56 @@ def test_logloss_gap_same_predictions_is_zero():
     p = [0.6, 0.3, 0.8]
 
     assert logloss_gap([1, 0, 1], p, p) == (0, 0, 0)
+
+
+def test_tabpack_net_averages_nets(tmp_path):
+    """Testuje średnią z sieci o różnej liczbie warstw, na wagach, które da się policzyć w pamięci."""
+    # Arrange
+    split = np.array([[1.0, -1.0], [0.0, 0.0]])             # x -> (x, -x), druga kolumna nie ma wpływu
+    np.savez(tmp_path / "tabpack.npz", columns=np.array(["form10_kd_diff", "rating_diff"]), scale=np.ones(2),
+             layers=np.array([1, 2]), W1=np.array([split, split]), b1=np.zeros((2, 2)),
+             W2=np.array([np.eye(2), np.eye(2)]), b2=np.zeros((2, 2)),
+             W_out=np.array([[1.0, -1.0], [3.0, -3.0]]),    # pierwsza sieć oddaje x, druga 3x, więc średnia to 2x
+             b_out=np.array([0.5, 0.5]))                    # stała premia dla faction1, lustro ma ją usunąć
+    X = pd.DataFrame({"form10_kd_diff": [1.0, -0.5, np.nan], "rating_diff": [0.0, 10.0, 0.0]})
+
+    # Act
+    net = TabPackNet(tmp_path / "tabpack.npz")
+    p = net.predict(X)
+    contributions = net.contributions(X)
+
+    # Assert
+    assert np.allclose(np.log(p / (1 - p)), [2, -1, 0])     # brak danych to szansa 50%
+    assert np.allclose(contributions["form10_kd_diff"], [2, -1, 0])
+    assert np.allclose(contributions["rating_diff"], 0)
+
+
+@pytest.mark.skipif(not (DATA_DIR / "tabpack_kumo.npz").exists(), reason="brak data/tabpack_kumo.npz")
+def test_tabpack_net_same_as_in_training():
+    """Testuje, czy TabPackNet liczy to samo co notatnik treningowy (200 meczów zapisanych razem z wagami)."""
+    # Arrange
+    file = np.load(DATA_DIR / "tabpack_kumo.npz")
+    X = pd.DataFrame(file["check_X"], columns=file["columns"])
+
+    # Act
+    net = TabPackNet(DATA_DIR / "tabpack_kumo.npz")
+    p_faction1, p_faction2 = net.predict(X), net.predict(-X)
+
+    # Assert
+    assert np.allclose(p_faction1, file["check_p"], atol=1e-5)
+    assert np.allclose(p_faction1 + p_faction2, 1)
+
+
+def test_save_keeps_file_with_holdout(tmp_path):
+    """Testuje ochronę pliku (model z wynikiem holdoutu nie zostaje nadpisany)."""
+    # Arrange
+    df = small_table()
+    model = SymmetricLR().fit(df[feature_columns(df)], df["y"])
+    path = tmp_path / "model.joblib"
+    save(model, path, df, holdout={"AUC": 0.6})
+
+    # Act
+    save(model, path, df)
+
+    # Assert
+    assert joblib.load(path)["holdout"] == {"AUC": 0.6}

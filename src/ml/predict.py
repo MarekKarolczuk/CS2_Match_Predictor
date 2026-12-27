@@ -16,7 +16,7 @@ from src.features.db_inputs import load_lobbies, load_profiles, match_inputs
 from src.features.feature_row import build_feature_row
 from src.features.labels import label
 from src.ml.live_inputs import collect_live_inputs, extract_match_id
-from src.paths import FROZEN_DB_PATH, MODEL_PATH
+from src.paths import APP_MODEL_PATH, FROZEN_DB_PATH
 
 EVEN = 0.05   # szansa od 45% do 55% to mecz wyrównany
 
@@ -35,7 +35,7 @@ def verdict(p: float, names: dict | None = None) -> str:
 
 
 class Predictor:
-    def __init__(self, path=MODEL_PATH):
+    def __init__(self, path=APP_MODEL_PATH):
         saved = joblib.load(path)
         self.model = saved.pop("model")
         self.info = saved   # z jakiej bazy, do kiedy trening, wynik na holdoucie (albo None)
@@ -99,7 +99,7 @@ def main() -> None:
 
     holdout = predictor.info["holdout"]
     score = f"LogLoss na holdoucie {holdout['model']['LogLoss']}" if holdout else "holdout nie liczony"
-    print(f"Model: trening do {predictor.info['trained_until']}, {score}")
+    print(f"Model: {type(predictor.model).__name__}, trening do {predictor.info['trained_until']}, {score}")
     print(f"Rating: {names['faction1']} {lobby['f1_rating']}, {names['faction2']} {lobby['f2_rating']}")
     print(f"\n{'Faza banów':<14}{names['faction1']:>{w}}  {names['faction2']:>{w}}  faworyt")
     for map_name, p in chances.items():

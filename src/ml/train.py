@@ -1,15 +1,14 @@
 """
-Walidacja krocząca na treningu i zapis modelu. Holdout liczy się osobno, jeden raz, na samym końcu.
-Dwa modele: regresja L1  i XGBoost.
+Walidacja krocząca na treningu. Holdout liczy się osobno, jeden raz, na samym końcu.
+Dwa modele: regresja L1 i XGBoost. Modele zapisuje save_models.py.
 
-    python -m src.ml.train             5 foldów, porównanie modeli i FACEIT, wagi, zapis modelu
-    python -m src.ml.train --holdout   to samo + jeden pomiar obu modeli na holdoucie, wynik w pliku modelu
+    python -m src.ml.train             5 foldów, porównanie modeli i FACEIT, wagi
+    python -m src.ml.train --holdout   to samo + jeden pomiar obu modeli na holdoucie, zapis modeli z wynikiem
 
 Gdy plik modelu ma już wynik z holdoutu, skrypt nie liczy go drugi raz i nie nadpisuje modelu.
 """
 import argparse
 import sys
-from datetime import datetime
 
 import joblib
 import numpy as np
@@ -19,11 +18,13 @@ from sklearn.model_selection import TimeSeriesSplit
 
 from src.ml.dataset import feature_columns, load_matches, split_holdout
 from src.ml.model import C, MirroredXGB, SymmetricLR
-from src.paths import FROZEN_DB_PATH, MODEL_PATH, short_path
+from src.ml.save_models import save
+from src.paths import MODEL_LR_PATH, MODEL_XGB_PATH, short_path
+
 
 FOLDS = 5
 MEASURES = ["LogLoss", "AUC", "Accuracy", "Brier"]
-MODELS = {"model": SymmetricLR, "XGBoost": MirroredXGB}   # model to główny algorytm (regresja L1), którego używa aplikacja
+MODELS = {"model": SymmetricLR, "XGBoost": MirroredXGB}   # model to regresja L1 (bazowy), TabPack uczy się osobno w tabpack_kumo_trening.ipynb
 
 
 def scores(y, p) -> dict:
@@ -72,8 +73,8 @@ def fold_scores(oof: pd.DataFrame) -> pd.DataFrame:
 
 def logloss_gap(y, p_model, p_other, rounds: int = 2000) -> tuple[float, float, float]:
     """
-    Średnia różnica LogLoss (róznica = model - druga metoda) na tych samych meczach oraz 95% przedział ufności (bootstrap).
-    Cały przedział poniżej zera potwierdza przewage wybranego modelu jako główny.
+    Średnia różnica LogLoss (różnica = model - druga metoda) na tych samych meczach oraz 95% przedział ufności (bootstrap).
+    Cały przedział poniżej zera potwierdza przewagę wybranego modelu jako główny.
     """
     y = np.asarray(y)
 
@@ -90,7 +91,7 @@ def logloss_gap(y, p_model, p_other, rounds: int = 2000) -> tuple[float, float, 
 
 def holdout_done() -> bool:
     """Czy zapisany model ma już wynik z holdoutu."""
-    return MODEL_PATH.exists() and joblib.load(MODEL_PATH).get("holdout") is not None
+    return MODEL_LR_PATH.exists() and joblib.load(MODEL_LR_PATH).get("holdout") is not None
 
 
 def measure_holdout(model: SymmetricLR, second: MirroredXGB, holdout: pd.DataFrame, columns: list[str]):
@@ -110,24 +111,12 @@ def measure_holdout(model: SymmetricLR, second: MirroredXGB, holdout: pd.DataFra
     return result, matrix
 
 
-def save(model: SymmetricLR, columns: list[str], train: pd.DataFrame, result=None, matrix=None) -> None:
-    """Model razem z opisem: z jakiej bazy, do kiedy trening, wynik holdoutu (albo None)."""
-    last = pd.to_datetime(train["started_at"].max(), unit="s", utc=True).tz_convert("Europe/Warsaw")
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": model, "columns": columns, "C": C, "database": FROZEN_DB_PATH.name,
-                 "trained_until": f"{last:%Y-%m-%d %H:%M}",
-                 "holdout": None if result is None else result.round(4).to_dict(orient="index"),
-                 "confusion": matrix,
-                 "created": f"{datetime.now():%Y-%m-%d %H:%M}"}, MODEL_PATH)
-    print(f"\nZapisano {short_path(MODEL_PATH)}")
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Walidacja krocząca i zapis modelu.")
+    parser = argparse.ArgumentParser(description="Walidacja krocząca i pomiar na holdoucie")
     parser.add_argument("--holdout", action="store_true", help="policz holdout i zapisz wynik")
     args = parser.parse_args()
     if args.holdout and holdout_done():
-        sys.exit(f"{short_path(MODEL_PATH)} ma już wynik z holdoutu. Drugi pomiar to nie holdout.")
+        sys.exit(f"{short_path(MODEL_LR_PATH)} ma już wynik z holdoutu. Drugi pomiar to nie holdout.")
 
     df = load_matches()
     train, holdout = split_holdout(df)
@@ -159,12 +148,11 @@ def main() -> None:
     if args.holdout:
         second = MirroredXGB().fit(train[columns], train["y"])
         result, matrix = measure_holdout(model, second, holdout, columns)
-        save(model, columns, train, result, matrix)
-    elif holdout_done():
-        print(f"\n{short_path(MODEL_PATH)} ma już wynik z holdoutu, więc zostaje bez zmian.")
-    else:
-        save(model, columns, train)
-        print("Holdout nietknięty. Na samym końcu: python -m src.ml.train --holdout")
+        result = result.round(4).to_dict(orient="index")   # słownik, bo save() sprawdza, czy wynik już jest
+        save(model, MODEL_LR_PATH, train, result, matrix)
+        save(second, MODEL_XGB_PATH, train, result)
+    elif not holdout_done():
+        print("\nHoldout nietknięty. Na samym końcu: python -m src.ml.train --holdout")
 
 
 if __name__ == "__main__":

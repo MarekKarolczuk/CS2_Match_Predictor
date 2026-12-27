@@ -15,7 +15,7 @@ from src.gui.match_view import MatchResult, MatchView, Player
 from src.ml.live_inputs import collect_live_inputs, extract_match_id
 from src.ml.player_roles import player_roles, strong_and_weak
 from src.ml.predict import Predictor
-from src.paths import MODEL_PATH, short_path
+from src.paths import APP_MODEL_PATH, short_path
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +52,8 @@ QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 
 @cache
 def load_predictor() -> Predictor:
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(f"Nie ma pliku modelu: {short_path(MODEL_PATH)}")
+    if not APP_MODEL_PATH.exists():
+        raise FileNotFoundError(f"Nie ma pliku modelu: {short_path(APP_MODEL_PATH)}")
     return Predictor()
 
 
