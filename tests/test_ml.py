@@ -41,6 +41,32 @@ def test_split_holdout_newest_20_percent():
     assert train["started_at"].max() < holdout["started_at"].min()
 
 
+def test_out_of_fold_learns_only_from_older_matches(monkeypatch):
+    """Testuje walidację kroczącą (w każdym foldzie model uczy się tylko na meczach starszych od walidacyjnych)."""
+    # Arrange
+    df = small_table(60).assign(f1_win_probability=0.5)     # out_of_fold dokłada do wyniku szansę FACEIT
+    folds = []
+
+    class FakeModel:
+        def fit(self, X, y):
+            self.old = X["started_at"]
+            return self
+
+        def predict(self, X):
+            folds.append((self.old, X["started_at"]))
+            return np.full(len(X), 0.5)
+
+    monkeypatch.setattr(train, "MODELS", {"model": FakeModel})
+
+    # Act
+    train.out_of_fold(df, ["started_at"])       # czas startu zamiast cech, żeby model zapamiętał, z kiedy są mecze
+
+    # Assert
+    assert len(folds) == train.FOLDS
+    for old, new in folds:
+        assert old.max() < new.min()
+
+
 def test_mirror_flips_signs_and_result():
     """Testuje lustro (odwrócone znaki różnic i wynik, brak danych zostaje brakiem)."""
     # Arrange
